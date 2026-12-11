@@ -1,0 +1,95 @@
+@import '@fortawesome/fontawesome-free/css/all.min.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  font-family: 'Inter', sans-serif;
+  background: linear-gradient(145deg, #f3faf6 0%, #fffdf7 48%, #f2f9f5 100%);
+  color: #0f172a;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.font-display {
+  font-family: 'Outfit', sans-serif;
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  box-shadow: 0 12px 32px -12px rgba(6, 78, 59, 0.14);
+}
+
+.ticket-cell-active {
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%);
+  border: 1.5px solid #a7f3d0;
+  color: #064e3b;
+  font-weight: 800;
+  transition: all 0.2s ease;
+}
+
+.ticket-cell-daubed {
+  background: linear-gradient(135deg, #059669 0%, #0d9488 55%, #d97706 100%) !important;
+  border-color: #f59e0b !important;
+  color: #ffffff !important;
+  transform: scale(0.95);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.35);
+}
+
+.ticket-cell-empty {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+}
+
+@keyframes pulseGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+  }
+}
+
+.live-pulse {
+  animation: pulseGlow 2s infinite;
+}
+
+@keyframes diceJumpLeft {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-8deg) scale(1);
+  }
+  35% {
+    transform: translateY(-18px) rotate(10deg) scale(1.06);
+  }
+  65% {
+    transform: translateY(-6px) rotate(-4deg) scale(1.02);
+  }
+}
+
+@keyframes diceJumpRight {
+  0%,
+  100% {
+    transform: translateY(0) rotate(8deg) scale(1);
+  }
+  40% {
+    transform: translateY(-20px) rotate(-12deg) scale(1.06);
+  }
+  70% {
+    transform: translateY(-7px) rotate(5deg) scale(1.02);
+  }
+}
+
+.animate-dice-left {
+  animation: diceJumpLeft 3.4s ease-in-out infinite;
+}
+
+.animate-dice-right {
+  animation: diceJumpRight 3.8s ease-in-out infinite;
+}

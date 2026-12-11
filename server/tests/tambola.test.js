@@ -1,0 +1,57 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  generateTambolaTicket,
+  isValidTambolaGrid,
+  pickNextBall,
+  validatePrizeClaim,
+} from '../src/utils/tambola.js';
+import {
+  hashPassword,
+  verifyPassword,
+} from '../src/utils/crypto.js';
+
+describe('Tambola Ticket Generator & Claim Validator', () => {
+  it('generates 500 valid 3x9 Indian Tambola tickets obeying all invariants', () => {
+    for (let i = 0; i < 500; i += 1) {
+      const grid = generateTambolaTicket();
+      assert.equal(isValidTambolaGrid(grid), true, `Ticket ${i} failed validation`);
+    }
+  });
+
+  it('validates Early Five, Top/Middle/Bottom Lines, and Full House accurately', () => {
+    const grid = generateTambolaTicket();
+    const topNums = grid[0].filter((n) => n !== null);
+    const midNums = grid[1].filter((n) => n !== null);
+    const botNums = grid[2].filter((n) => n !== null);
+    const allNums = [...topNums, ...midNums, ...botNums];
+
+    assert.equal(validatePrizeClaim(grid, topNums.slice(0, 4), 'EARLY_FIVE'), false);
+    assert.equal(validatePrizeClaim(grid, topNums, 'EARLY_FIVE'), true);
+    assert.equal(validatePrizeClaim(grid, topNums, 'TOP_LINE'), true);
+    assert.equal(validatePrizeClaim(grid, topNums, 'MIDDLE_LINE'), false);
+    assert.equal(validatePrizeClaim(grid, midNums, 'MIDDLE_LINE'), true);
+    assert.equal(validatePrizeClaim(grid, botNums, 'BOTTOM_LINE'), true);
+    assert.equal(validatePrizeClaim(grid, [...topNums, ...midNums], 'FULL_HOUSE'), false);
+    assert.equal(validatePrizeClaim(grid, allNums, 'FULL_HOUSE'), true);
+  });
+
+  it('picks unique balls 1..90 until exhausted', () => {
+    const called = [];
+    for (let i = 0; i < 90; i += 1) {
+      const next = pickNextBall(called);
+      assert.ok(next >= 1 && next <= 90);
+      assert.equal(called.includes(next), false);
+      called.push(next);
+    }
+    assert.equal(pickNextBall(called), null);
+  });
+});
+
+describe('Auth Crypto', () => {
+  it('hashes and verifies passwords with scrypt', () => {
+    const hash = hashPassword('SuperSecret@2026');
+    assert.equal(verifyPassword('SuperSecret@2026', hash), true);
+    assert.equal(verifyPassword('WrongPass', hash), false);
+  });
+});
