@@ -1,8 +1,23 @@
 import express from 'express';
 import { pool, withTransaction } from '../db/pool.js';
 import { requirePlayerAuth } from '../middleware/auth.js';
+import { getActiveMerchants, isUsdtMerchant } from '../services/paymentMerchants.js';
+import {
+  createUsdtQuote,
+  getUpiEligibility,
+  getWithdrawalAmountError,
+  getWithdrawalMethodError,
+  readUsdtQuote,
+  UPI_LIMIT_MESSAGE,
+  UPI_WAIT_MESSAGE,
+  UPI_WITHDRAWAL_LIMIT,
+} from '../services/withdrawals.js';
 
 const router = express.Router();
+
+function readWithdrawalAmount(value) {
+  return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+}
 
 /**
  * GET /api/wallet
@@ -12,7 +27,7 @@ router.get('/', requirePlayerAuth, async (req, res) => {
   try {
     const [txnsRes, merchantsRes, settingsRes] = await Promise.all([
       pool.query(
-        `SELECT id, txn_type, rail, amount, reference_code, destination, status, admin_note, created_at
+        `SELECT id, txn_type, rail, amount, reference_code, destination, status, admin_note, created_at, usdt_quote
          FROM wallet_transactions
          WHERE user_id = $1
          ORDER BY created_at DESC
@@ -22,30 +37,27 @@ router.get('/', requirePlayerAuth, async (req, res) => {
       pool.query(
         `SELECT id, provider, merchant_name, upi_or_address, is_active
          FROM payment_merchants
-         WHERE is_active = TRUE
          ORDER BY id ASC`
       ),
       pool.query(`SELECT value FROM site_settings WHERE key = 'payment_config'`),
     ]);
 
-    const upiMerchant = merchantsRes.rows.find((m) => m.provider !== 'USDT_BEP20') || null;
-    const usdtMerchant = merchantsRes.rows.find((m) => m.provider === 'USDT_BEP20') || null;
     const paymentCfg = settingsRes.rows[0]?.value || {};
+    const { upi: upiMerchant, usdt: usdtMerchant } = getActiveMerchants(merchantsRes.rows, paymentCfg);
+    const legacyUsdtAddress = merchantsRes.rows.some(isUsdtMerchant) ? null : paymentCfg.usdt_bep20_address;
 
     return res.json({
       balances: {
         deposit_balance: Number(req.user.deposit_balance),
         winning_balance: Number(req.user.winning_balance),
       },
-      active_upi_merchant: upiMerchant || {
-        provider: 'Paytm Primary Merchant',
-        merchant_name: 'TambolaWinPro',
-        upi_or_address: 'tambolawin@paytm',
+      active_upi_merchant: upiMerchant,
+      active_usdt_address: usdtMerchant?.upi_or_address || legacyUsdtAddress || null,
+      upi_withdrawal: {
+        ...getUpiEligibility(req.user.created_at),
+        limit_inr: UPI_WITHDRAWAL_LIMIT,
+        limit_message: UPI_LIMIT_MESSAGE,
       },
-      active_usdt_address:
-        usdtMerchant?.upi_or_address ||
-        paymentCfg.usdt_bep20_address ||
-        '0x8CBDf6ea9C8E0c04Be895ff298B9c9dC8b9A6021',
       transactions: txnsRes.rows.map((t) => ({
         ...t,
         amount: Number(t.amount),
@@ -95,23 +107,55 @@ router.post('/deposit', requirePlayerAuth, async (req, res) => {
 });
 
 /**
+ * POST /api/wallet/withdraw/quote
+ */
+router.post('/withdraw/quote', requirePlayerAuth, async (req, res) => {
+  const amount = readWithdrawalAmount(req.body?.amount);
+  const error = getWithdrawalAmountError(amount);
+  if (error) return res.status(400).json({ error });
+
+  try {
+    const quote = await createUsdtQuote(req.user.id, amount);
+    if (!quote) {
+      return res.status(400).json({ error: 'Increase the withdrawal amount to cover the USDT transaction fee.' });
+    }
+    return res.json({ quote });
+  } catch (err) {
+    console.error('USDT quote error:', err);
+    return res.status(503).json({ error: 'The USDT conversion rate is temporarily unavailable. Please try again.' });
+  }
+});
+
+/**
  * POST /api/wallet/withdraw
  * Atomically hold winning balance and create a withdrawal request.
  */
 router.post('/withdraw', requirePlayerAuth, async (req, res) => {
   try {
-    const amount = Number(req.body?.amount);
+    const amount = readWithdrawalAmount(req.body?.amount);
     const rail = String(req.body?.rail || 'UPI').toUpperCase();
     const destination = String(req.body?.destination || '').trim();
 
     if (!['UPI', 'USDT_BEP20', 'BANK'].includes(rail)) {
       return res.status(400).json({ error: 'Invalid withdrawal method.' });
     }
-    if (!Number.isFinite(amount) || amount < 100) {
-      return res.status(400).json({ error: 'Minimum withdrawal is ₹100.' });
+    const methodError = Number.isFinite(amount) && getWithdrawalMethodError(rail, amount);
+    const amountError = methodError || getWithdrawalAmountError(amount);
+    if (amountError) return res.status(400).json({ error: amountError });
+
+    if (rail === 'UPI') {
+      const eligibility = getUpiEligibility(req.user.created_at);
+      if (!eligibility.eligible) {
+        return res.status(403).json({ error: UPI_WAIT_MESSAGE, upi_eligibility: eligibility });
+      }
     }
     if (destination.length < 5) {
       return res.status(400).json({ error: 'Enter a valid UPI ID, BEP20 address, or bank details.' });
+    }
+
+    const quote = rail === 'USDT_BEP20' ? readUsdtQuote(req.body?.quote_token, req.user.id, amount) : null;
+    if (rail === 'USDT_BEP20' && !quote) {
+      return res.status(409).json({ error: 'Get a new USDT quote for this withdrawal amount and review it before submitting.' });
     }
 
     const result = await withTransaction(async (client) => {
@@ -119,6 +163,18 @@ router.post('/withdraw', requirePlayerAuth, async (req, res) => {
         'SELECT deposit_balance, winning_balance FROM users WHERE id = $1 FOR UPDATE',
         [req.user.id]
       );
+      if (quote) {
+        const used = await client.query(
+          `SELECT 1 FROM wallet_transactions WHERE usdt_quote IS NOT NULL AND usdt_quote->>'id' = $1`,
+          [quote.id]
+        );
+        if (used.rowCount > 0) {
+          const err = new Error('This USDT quote has already been used. Check your withdrawal history.');
+          err.status = 409;
+          throw err;
+        }
+      }
+
       const winningBal = Number(userRes.rows[0].winning_balance);
       if (winningBal < amount) {
         const err = new Error(`Insufficient winning balance. Available: ₹${winningBal.toFixed(2)}`);
@@ -135,10 +191,10 @@ router.post('/withdraw', requirePlayerAuth, async (req, res) => {
       );
 
       const txnRes = await client.query(
-        `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, destination, status, admin_note)
-         VALUES ($1, 'WITHDRAWAL', $2, $3, $4, 'PENDING', '24h payout queue')
+        `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, destination, status, admin_note, usdt_quote)
+         VALUES ($1, 'WITHDRAWAL', $2, $3, $4, 'PENDING', 'Awaiting finance approval', $5)
          RETURNING *`,
-        [req.user.id, rail, amount, destination]
+        [req.user.id, rail, amount, destination, quote]
       );
 
       return {
@@ -151,7 +207,7 @@ router.post('/withdraw', requirePlayerAuth, async (req, res) => {
     });
 
     return res.status(201).json({
-      message: 'Withdrawal request queued for 24h guaranteed payout.',
+      message: 'Withdrawal request submitted for finance approval.',
       ...result,
     });
   } catch (err) {

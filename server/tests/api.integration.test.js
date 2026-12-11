@@ -12,6 +12,7 @@ import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { isValidTambolaGrid } from '../src/utils/tambola.js';
+import { hashPassword } from '../src/utils/crypto.js';
 
 let server;
 let baseUrl;
@@ -19,6 +20,8 @@ let createdUserId;
 let createdRoomId;
 let playerToken;
 let adminToken;
+let testAdmin;
+const testAdminPassword = 'IntegrationTest@123';
 let demoUserDepositBefore;
 
 before(async () => {
@@ -27,6 +30,11 @@ before(async () => {
     'player@tambolawin.com',
   ]);
   demoUserDepositBefore = Number(demoRes.rows[0].deposit_balance);
+  const admin = await pool.query(
+    'INSERT INTO admin_users (username, password_hash) VALUES ($1, $2) RETURNING id, username',
+    [`e2e_admin_${Date.now()}`, hashPassword(testAdminPassword)]
+  );
+  [testAdmin] = admin.rows;
 
   const app = createApp();
   server = http.createServer(app);
@@ -36,6 +44,7 @@ before(async () => {
 });
 
 after(async () => {
+  if (testAdmin) await pool.query('DELETE FROM admin_users WHERE id = $1', [testAdmin.id]);
   if (createdRoomId) {
     await pool.query('DELETE FROM contest_rooms WHERE id = $1', [createdRoomId]);
   }
@@ -114,7 +123,7 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const badAdmLogin = await apiJson('/api/admin/login', {
       method: 'POST',
       body: {
-        username: process.env.ADMIN_USERNAME || 'tambola_win26',
+        username: testAdmin.username,
         password: 'wrong-password',
       },
     });
@@ -123,8 +132,8 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const admLogin = await apiJson('/api/admin/login', {
       method: 'POST',
       body: {
-        username: process.env.ADMIN_USERNAME || 'tambola_win26',
-        password: process.env.ADMIN_PASSWORD || 'TambolaAdmin@2026',
+        username: testAdmin.username,
+        password: testAdminPassword,
       },
     });
     assert.equal(admLogin.status, 200);
@@ -151,12 +160,48 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
         title: 'E2E Test Arena',
         tier: 'STARTER',
         max_tickets: 100,
-        starts_in_mins: 0,
+        starts_in_mins: 5,
         auto_draw: false,
       },
     });
     assert.equal(createRoom.status, 201);
     createdRoomId = createRoom.data.room.id;
+    assert.equal(createRoom.data.room.single_prize_per_player, true);
+    assert.equal(createRoom.data.room.prizes_config.length, 8);
+
+    const update = await apiJson(`/api/admin/rooms/${createdRoomId}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: { title: 'Renamed E2E Contest', max_tickets: 200, starts_in_mins: 15 },
+    });
+    assert.equal(update.status, 200);
+    assert.equal(update.data.room.max_tickets, 200);
+    assert.ok(new Date(update.data.room.starts_at).getTime() > Date.now() + 14 * 60_000);
+    assert.ok(Number(update.data.room.prize_pool) > Number(createRoom.data.room.prize_pool));
+    const lobby = await apiJson('/api/rooms');
+    assert.equal(lobby.data.rooms.find((room) => room.id === createdRoomId).title, 'Renamed E2E Contest');
+
+    for (const limits of [{ starts_in_mins: 61 }, { max_tickets: 601 }]) {
+      const invalid = await apiJson('/api/admin/rooms', {
+        method: 'POST',
+        token: adminToken,
+        body: { title: 'Invalid E2E Contest', ...limits },
+      });
+      assert.equal(invalid.status, 400);
+    }
+
+    const start = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'START' },
+    });
+    assert.equal(start.data.room.status, 'LIVE');
+    const liveReschedule = await apiJson(`/api/admin/rooms/${createdRoomId}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: { starts_in_mins: 10 },
+    });
+    assert.equal(liveReschedule.status, 409);
 
     // Buy 1 ticket (cost ₹50)
     const buy = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
@@ -177,6 +222,13 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       body: { ticket_id: ticket.id, prize_key: 'TOP_LINE' },
     });
     assert.equal(bogus.status, 400);
+    const secondHouseEarly = await apiJson(`/api/rooms/${createdRoomId}/claim`, {
+      method: 'POST',
+      token: playerToken,
+      body: { ticket_id: ticket.id, prize_key: 'SECOND_FULL_HOUSE' },
+    });
+    assert.equal(secondHouseEarly.status, 409);
+    assert.match(secondHouseEarly.data.error, /1st Full House/);
 
     // Set called_numbers in DB to top row numbers for deterministic claim test
     const topNums = ticket.grid[0].filter((n) => n !== null);
@@ -192,6 +244,19 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     });
     assert.equal(validClaim.status, 201);
     assert.ok(validClaim.data.balances.winning_balance > 0);
+    const repeatWinner = await apiJson(`/api/rooms/${createdRoomId}/claim`, {
+      method: 'POST',
+      token: playerToken,
+      body: { ticket_id: ticket.id, prize_key: 'EARLY_FIVE' },
+    });
+    assert.equal(repeatWinner.status, 409);
+    assert.match(repeatWinner.data.error, /already won/);
+    const paidRoomReset = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'RESET' },
+    });
+    assert.equal(paidRoomReset.status, 409);
 
     // Admin overview, users, finance merchant CRUD, support & settings checks
     const overview = await apiJson('/api/admin/overview', { token: adminToken });
@@ -214,5 +279,189 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       token: adminToken,
     });
     assert.equal(delMerchant.status, 200);
+  });
+
+  it('enforces UPI eligibility and saves the confirmed USDT payout', async (t) => {
+    const feeBefore = process.env.USDT_WITHDRAWAL_FEE;
+    t.after(() => {
+      if (feeBefore === undefined) delete process.env.USDT_WITHDRAWAL_FEE;
+      else process.env.USDT_WITHDRAWAL_FEE = feeBefore;
+    });
+    process.env.USDT_WITHDRAWAL_FEE = '1.25';
+
+    const originalFetch = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (url, options) => {
+      if (url !== 'https://api.coindcx.com/exchange/ticker') return originalFetch(url, options);
+      return Promise.resolve(Response.json([{
+        market: 'USDTINR',
+        last_price: '100.0000',
+        timestamp: Math.floor(Date.now() / 1000),
+      }]));
+    });
+
+    const legacy = await pool.query(
+      `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, destination)
+       VALUES ($1, 'WITHDRAWAL', 'UPI', 500, 'test@upi') RETURNING id`,
+      [createdUserId]
+    );
+    await pool.query('UPDATE users SET winning_balance = 49500 WHERE id = $1', [createdUserId]);
+
+    const withdraw = (rail, amount, quote_token) => apiJson('/api/wallet/withdraw', {
+      method: 'POST',
+      token: playerToken,
+      body: {
+        rail,
+        amount,
+        quote_token,
+        destination: rail === 'USDT_BEP20' ? '0x1234567890123456789012345678901234567890' : 'test@upi',
+      },
+    });
+    const decide = (id, decision = 'APPROVE') => apiJson(`/api/admin/transactions/${id}/decision`, {
+      method: 'POST',
+      token: adminToken,
+      body: { decision },
+    });
+
+    const recentWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(recentWallet.data.upi_withdrawal.eligible, false);
+    assert.ok(recentWallet.data.upi_withdrawal.remaining_ms > 0);
+
+    const tooHigh = await withdraw('UPI', 10000.01);
+    assert.equal(tooHigh.status, 400);
+    assert.equal(tooHigh.data.error,
+      'UPI withdrawals are limited to ₹10,000. For amounts exceeding ₹10,000, please select USDT as your withdrawal method.');
+    assert.equal((await withdraw('BANK', 10000.01)).status, 400);
+    const waiting = await withdraw('UPI', 10000);
+    assert.equal(waiting.status, 403);
+    assert.ok(waiting.data.upi_eligibility.remaining_ms > 0);
+    assert.equal((await decide(legacy.rows[0].id)).status, 403);
+
+    const usdtAmount = 12500.50;
+    assert.equal((await withdraw('USDT_BEP20', usdtAmount)).status, 409);
+    const quoteRes = await apiJson('/api/wallet/withdraw/quote', {
+      method: 'POST',
+      token: playerToken,
+      body: { amount: usdtAmount },
+    });
+    assert.equal(quoteRes.status, 200);
+    const { quote } = quoteRes.data;
+    assert.equal(quote.inr_per_usdt, 100);
+    assert.equal(quote.gross_usdt, '125.005000');
+    assert.equal(quote.fee_usdt, '1.250000');
+    assert.equal(quote.net_usdt, '123.755000');
+    assert.equal((await withdraw('USDT_BEP20', usdtAmount + 1, quote.token)).status, 409);
+
+    const [payout, retry] = await Promise.all([
+      withdraw('USDT_BEP20', usdtAmount, quote.token),
+      withdraw('USDT_BEP20', usdtAmount, quote.token),
+    ]);
+    const submitted = payout.status === 201 ? payout : retry;
+    assert.deepEqual([payout.status, retry.status].sort(), [201, 409]);
+    assert.equal(submitted.data.balances.winning_balance, 36999.50);
+    assert.equal(submitted.data.transaction.usdt_quote.net_usdt, quote.net_usdt);
+    assert.equal(submitted.data.transaction.usdt_quote.token, undefined);
+    const finance = await apiJson('/api/admin/finance', { token: adminToken });
+    const payoutInQueue = finance.data.transactions.find((txn) => txn.id === submitted.data.transaction.id);
+    assert.equal(payoutInQueue.usdt_quote.net_usdt, quote.net_usdt);
+
+    await pool.query("UPDATE users SET created_at = NOW() - INTERVAL '24 hours' WHERE id = $1", [
+      createdUserId,
+    ]);
+    const eligibleWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(eligibleWallet.data.upi_withdrawal.eligible, true);
+    assert.equal(eligibleWallet.data.upi_withdrawal.remaining_ms, 0);
+    const upi = await withdraw('UPI', 10000);
+    assert.equal(upi.status, 201);
+    assert.equal(upi.data.balances.winning_balance, 26999.50);
+    const upiId = upi.data.transaction.id;
+    assert.equal((await decide(upiId, 'MARK_PAID')).status, 409);
+    assert.equal((await decide(upiId)).status, 200);
+    const paid = await decide(upiId, 'MARK_PAID');
+    assert.equal(paid.status, 200);
+    assert.equal(paid.data.transaction.status, 'COMPLETED');
+    assert.equal((await decide(upiId, 'MARK_PAID')).status, 409);
+    const paidWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(paidWallet.data.balances.winning_balance, 26999.50);
+  });
+
+  it('lets admins update and select UPI and USDT deposit details independently', async (t) => {
+    const config = await pool.query("SELECT value FROM site_settings WHERE key = 'payment_config'");
+    const testMerchantIds = [];
+    t.after(async () => {
+      if (config.rowCount) {
+        await pool.query("UPDATE site_settings SET value = $1 WHERE key = 'payment_config'", [config.rows[0].value]);
+      } else {
+        await pool.query("DELETE FROM site_settings WHERE key = 'payment_config'");
+      }
+      await pool.query('DELETE FROM payment_merchants WHERE id = ANY($1::int[])', [testMerchantIds]);
+    });
+    for (const [index, provider] of ['Direct UPI', 'PhonePe Business'].entries()) {
+      const merchant = await apiJson('/api/admin/merchants', {
+        method: 'POST',
+        token: adminToken,
+        body: { provider, merchant_name: `Test Gateway ${index}`, upi_or_address: `test${index}@upi`, api_key: 'fixture-9876' },
+      });
+      assert.equal(merchant.status, 201);
+      testMerchantIds.push(merchant.data.merchant.id);
+    }
+    const originalWallet = await apiJson('/api/wallet', { token: playerToken });
+    const select = (body) => apiJson('/api/admin/merchants/selection', {
+      method: 'POST',
+      token: adminToken,
+      body,
+    });
+
+    const selected = await select({ merchant_id: testMerchantIds[0] });
+    assert.equal(selected.status, 200);
+    const wallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(wallet.data.active_upi_merchant.id, testMerchantIds[0]);
+    const updatePath = `/api/admin/merchants/${testMerchantIds[0]}`;
+    const edit = (path, body, token = adminToken) => apiJson(path, { method: 'PATCH', body, token });
+    assert.equal((await edit(updatePath, { upi_or_address: 'updated@upi' }, playerToken)).status, 403);
+    assert.equal((await edit(updatePath, { upi_or_address: 'invalid address' })).status, 400);
+
+    const changedUpi = await edit(updatePath, { upi_or_address: 'updated@upi' });
+    assert.equal(changedUpi.status, 200);
+    assert.equal(changedUpi.data.merchant.merchant_name, 'Test Gateway 0');
+    assert.equal(changedUpi.data.merchant.api_key_masked, '••••9876');
+    const updatedWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(updatedWallet.data.active_upi_merchant.upi_or_address, 'updated@upi');
+    assert.equal(updatedWallet.data.active_usdt_address, originalWallet.data.active_usdt_address);
+
+    const rotated = await select({});
+    assert.equal(rotated.data.merchant.id, testMerchantIds[1]);
+    const rotatedWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(rotatedWallet.data.active_upi_merchant.id, testMerchantIds[1]);
+    assert.equal(rotatedWallet.data.active_usdt_address, originalWallet.data.active_usdt_address);
+
+    const usdt = await apiJson('/api/admin/merchants', {
+      method: 'POST',
+      token: adminToken,
+      body: { provider: 'USDT_BEP20', merchant_name: 'Test BEP20 Gateway', upi_or_address: `0x${'1'.repeat(40)}` },
+    });
+    assert.equal(usdt.status, 201);
+    const usdtId = usdt.data.merchant.id;
+    testMerchantIds.push(usdtId);
+    assert.equal((await select({ merchant_id: usdtId })).status, 200);
+
+    const usdtPath = `/api/admin/merchants/${usdtId}`;
+    assert.equal((await edit(usdtPath, { upi_or_address: 'invalid@upi' })).status, 400);
+    const newUsdtAddress = `0x${'2'.repeat(40)}`;
+    assert.equal((await edit(usdtPath, { upi_or_address: newUsdtAddress })).status, 200);
+    const usdtWallet = await apiJson('/api/wallet', { token: playerToken });
+    assert.equal(usdtWallet.data.active_usdt_address, newUsdtAddress);
+    assert.equal(usdtWallet.data.active_upi_merchant.id, testMerchantIds[1]);
+  });
+
+  it('signs in directly when an admin account has a legacy authenticator setting', async () => {
+    await pool.query('UPDATE admin_users SET totp_secret = $1 WHERE id = $2', ['legacy-fixture', testAdmin.id]);
+    const login = await apiJson('/api/admin/login', {
+      method: 'POST',
+      body: { username: testAdmin.username, password: testAdminPassword },
+    });
+    assert.equal(login.status, 200);
+    assert.ok(login.data.token);
+    const overview = await apiJson('/api/admin/overview', { token: login.data.token });
+    assert.equal(overview.status, 200);
   });
 });

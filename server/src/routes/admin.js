@@ -1,35 +1,44 @@
 import express from 'express';
-import crypto from 'crypto';
+import { rateLimit } from 'express-rate-limit';
 import { pool, withTransaction } from '../db/pool.js';
 import { requireAdminAuth } from '../middleware/auth.js';
 import { signToken, verifyPassword } from '../utils/crypto.js';
 import { buildPrizesConfig, TIER_DEFAULTS } from '../utils/tambola.js';
 import { broadcastRoomEvent, callNextBallForRoom } from '../services/drawEngine.js';
+import { createContestRoom, getRoomAutomation, setRoomAutomation } from '../services/contestRooms.js';
+import { getActiveMerchants, isUsdtMerchant, validateMerchantDetails } from '../services/paymentMerchants.js';
+import { getUpiEligibility, getWithdrawalMethodError, UPI_WAIT_MESSAGE } from '../services/withdrawals.js';
 
 const router = express.Router();
+const limitAdminLogin = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many admin sign-in attempts. Try again later.' },
+});
 
 /**
  * POST /api/admin/login
  * Authenticate admin using username and password.
  */
-router.post('/login', async (req, res) => {
+router.post('/login', limitAdminLogin, async (req, res) => {
   try {
     const { username, password } = req.body || {};
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password are required.' });
     }
 
-    const { rows } = await pool.query('SELECT * FROM admin_users WHERE username = $1', [
+    const { rows: [admin] } = await pool.query('SELECT id, username, password_hash FROM admin_users WHERE username = $1', [
       String(username).trim(),
     ]);
-    if (rows.length === 0 || !verifyPassword(String(password), rows[0].password_hash)) {
+    if (!admin || !verifyPassword(String(password), admin.password_hash)) {
       return res.status(401).json({ error: 'Invalid admin credentials.' });
     }
 
-    const token = signToken({ role: 'admin', adminId: rows[0].id }, '12h');
+    const token = signToken({ role: 'admin', adminId: admin.id }, '12h');
     return res.json({
       token,
-      admin: { id: rows[0].id, username: rows[0].username },
+      admin: { id: admin.id, username: admin.username },
     });
   } catch (err) {
     console.error('Admin login error:', err);
@@ -71,13 +80,17 @@ router.get('/overview', async (_req, res) => {
  */
 router.get('/rooms', async (_req, res) => {
   try {
-    const { rows } = await pool.query(`
-      SELECT r.*,
-             (SELECT COUNT(*)::int FROM prize_claims pc WHERE pc.room_id = r.id) AS claims_count
-      FROM contest_rooms r
-      ORDER BY r.created_at DESC
-    `);
+    const [{ rows }, automation] = await Promise.all([
+      pool.query(`
+        SELECT r.*,
+               (SELECT COUNT(*)::int FROM prize_claims pc WHERE pc.room_id = r.id) AS claims_count
+        FROM contest_rooms r
+        ORDER BY r.created_at DESC
+      `),
+      getRoomAutomation(),
+    ]);
     return res.json({
+      automation,
       rooms: rows.map((r) => ({
         ...r,
         ticket_price: Number(r.ticket_price),
@@ -101,7 +114,7 @@ router.post('/rooms', async (req, res) => {
       max_tickets = 600,
       starts_in_mins = 5,
       ticket_price,
-      draw_interval_sec = 5,
+      draw_interval_sec = 6,
       auto_draw = true,
     } = req.body || {};
 
@@ -116,39 +129,109 @@ router.post('/rooms', async (req, res) => {
     }
 
     const price = Number(ticket_price) > 0 ? Number(ticket_price) : tierCfg.defaultPrice;
-    const maxTickets = Math.max(10, Math.min(2000, Number(max_tickets) || tierCfg.defaultMaxTickets));
-    const mins = Math.max(0, Number(starts_in_mins) || 0);
-    const status = mins === 0 ? 'LIVE' : 'UPCOMING';
-    const startsAt = new Date(Date.now() + mins * 60 * 1000);
-    const roomCode = `TWP-${crypto.randomInt(100, 999)}${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
-    const prizesConfig = buildPrizesConfig(price, maxTickets);
-    const totalPool = prizesConfig.reduce((acc, p) => acc + p.payout_per_winner * p.max_winners, 0);
-
-    const { rows } = await pool.query(
-      `INSERT INTO contest_rooms (
-        room_code, title, tier, ticket_price, max_tickets, prize_pool,
-        status, starts_at, draw_interval_sec, auto_draw, prizes_config
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
-      RETURNING *`,
-      [
-        roomCode,
-        cleanTitle,
-        cleanTier,
-        price,
-        maxTickets,
-        totalPool,
-        status,
-        startsAt,
-        Math.max(2, Number(draw_interval_sec) || 5),
-        Boolean(auto_draw),
-        JSON.stringify(prizesConfig),
-      ]
-    );
-
-    return res.status(201).json({ room: rows[0] });
+    const maxTickets = Number(max_tickets);
+    const mins = Number(starts_in_mins);
+    if (!Number.isInteger(maxTickets) || maxTickets < 10 || maxTickets > 600) {
+      return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
+    }
+    if (!Number.isInteger(mins) || mins < 0 || mins > 60) {
+      return res.status(400).json({ error: 'Schedule the contest within the next 60 minutes.' });
+    }
+    const room = await createContestRoom(pool, {
+      title: cleanTitle,
+      tier: cleanTier,
+      ticket_price: price,
+      max_tickets: maxTickets,
+      starts_in_mins: mins,
+      draw_interval_sec: Math.max(2, Number(draw_interval_sec) || 6),
+      auto_draw: Boolean(auto_draw),
+    });
+    return res.status(201).json({ room });
   } catch (err) {
     console.error('Create room error:', err);
     return res.status(500).json({ error: 'Failed to create room.' });
+  }
+});
+
+/**
+ * PUT /api/admin/rooms/automation
+ */
+router.put('/rooms/automation', async (req, res) => {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Send an enabled setting of true or false.' });
+    }
+    return res.json(await setRoomAutomation(req.body.enabled));
+  } catch (err) {
+    console.error('Room automation error:', err);
+    return res.status(500).json({ error: 'Failed to update automatic rooms.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/rooms/:id
+ */
+router.patch('/rooms/:id', async (req, res) => {
+  try {
+    const roomId = Number(req.params.id);
+    const { title, max_tickets, starts_in_mins } = req.body || {};
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    const capacity = max_tickets === undefined ? null : Number(max_tickets);
+    const delay = starts_in_mins === undefined ? null : Number(starts_in_mins);
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) {
+      return res.status(400).json({ error: 'Invalid room ID.' });
+    }
+    if (title === undefined && capacity === null && delay === null) {
+      return res.status(400).json({ error: 'Enter a title, capacity, or start delay.' });
+    }
+    if (title !== undefined && cleanTitle.length < 3) {
+      return res.status(400).json({ error: 'Enter a room title of at least three characters.' });
+    }
+    if (capacity !== null && (!Number.isInteger(capacity) || capacity < 10 || capacity > 600)) {
+      return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
+    }
+    if (delay !== null && (!Number.isInteger(delay) || delay < 1 || delay > 60)) {
+      return res.status(400).json({ error: 'Set a start delay between 1 and 60 minutes.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { rows: [room] } = await client.query('SELECT * FROM contest_rooms WHERE id = $1 FOR UPDATE', [roomId]);
+      if (!room) return { error: 'Room not found.', status: 404 };
+      if (capacity !== null && (room.status === 'COMPLETED' || capacity < room.tickets_sold)) {
+        return { error: 'Capacity must cover all tickets sold and the contest must still be open.', status: 409 };
+      }
+      if (delay !== null && (room.status !== 'UPCOMING' || room.starts_at.getTime() <= Date.now())) {
+        return { error: 'Start time can only be changed before the contest begins.', status: 409 };
+      }
+      const canReprice = capacity !== null && room.status === 'UPCOMING' && room.tickets_sold === 0;
+      const prizes = canReprice
+        ? buildPrizesConfig(Number(room.ticket_price), capacity, { singlePrizePerPlayer: room.single_prize_per_player })
+        : null;
+      const prizePool = prizes?.reduce((sum, prize) => sum + prize.payout_per_winner * prize.max_winners, 0);
+      const { rows: [updated] } = await client.query(
+        `UPDATE contest_rooms
+         SET title = COALESCE($2, title),
+             max_tickets = COALESCE($3, max_tickets),
+             starts_at = COALESCE(NOW() + $4::integer * INTERVAL '1 minute', starts_at),
+             prizes_config = COALESCE($5::jsonb, prizes_config),
+             prize_pool = COALESCE($6, prize_pool)
+         WHERE id = $1
+         RETURNING id, title, max_tickets, starts_at, prizes_config, prize_pool`,
+        [roomId, cleanTitle || null, capacity, delay, prizes ? JSON.stringify(prizes) : null, prizePool ?? null]
+      );
+      return { room: updated, prizesChanged: Boolean(prizes) };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    const { title: nextTitle, max_tickets: nextCapacity, starts_at, prize_pool, prizes_config } = result.room;
+    const updates = { title: nextTitle, max_tickets: nextCapacity, starts_at, prize_pool: Number(prize_pool) };
+    if (result.prizesChanged) {
+      updates.prizes_config = prizes_config.map((prize) => ({ ...prize, claimed_count: 0 }));
+    }
+    broadcastRoomEvent(roomId, 'room_config', updates);
+    return res.json({ room: result.room });
+  } catch (err) {
+    console.error('Update room error:', err);
+    return res.status(500).json({ error: 'Failed to update the contest.' });
   }
 });
 
@@ -187,7 +270,17 @@ router.post('/rooms/:id/action', async (req, res) => {
     }
 
     if (action === 'RESET') {
-      const updated = await withTransaction(async (client) => {
+      const result = await withTransaction(async (client) => {
+        const { rows: [room] } = await client.query(
+          'SELECT single_prize_per_player FROM contest_rooms WHERE id = $1 FOR UPDATE',
+          [roomId]
+        );
+        if (!room) return { status: 404, error: 'Room not found.' };
+        if (room.single_prize_per_player) {
+          const { rowCount } = await client.query('SELECT 1 FROM prize_claims WHERE room_id = $1 LIMIT 1', [roomId]);
+          if (rowCount > 0) return { status: 409, error: 'This draw has paid prizes. Create a new room to run another draw.' };
+        }
+
         await client.query('DELETE FROM prize_claims WHERE room_id = $1', [roomId]);
         await client.query("UPDATE tickets SET daubed_numbers = '[]'::jsonb WHERE room_id = $1", [roomId]);
         const resUpd = await client.query(
@@ -197,16 +290,16 @@ router.post('/rooms/:id/action', async (req, res) => {
            RETURNING *`,
           [roomId]
         );
-        return resUpd.rows[0];
+        return { room: resUpd.rows[0] };
       });
-      if (!updated) return res.status(404).json({ error: 'Room not found.' });
+      if (result.error) return res.status(result.status).json({ error: result.error });
       broadcastRoomEvent(roomId, 'room_status', {
         roomId,
         status: updated.status,
         current_ball: null,
         called_numbers: [],
       });
-      return res.json({ room: updated });
+      return res.json(result);
     }
 
     return res.status(400).json({ error: 'Unsupported room action.' });
@@ -342,7 +435,7 @@ router.post('/users/:id/adjust-wallet', async (req, res) => {
  */
 router.get('/finance', async (_req, res) => {
   try {
-    const [merchantsRes, txnsRes] = await Promise.all([
+    const [merchantsRes, txnsRes, configRes] = await Promise.all([
       pool.query('SELECT * FROM payment_merchants ORDER BY id ASC'),
       pool.query(`
         SELECT wt.*, u.full_name, u.email
@@ -351,9 +444,12 @@ router.get('/finance', async (_req, res) => {
         ORDER BY wt.created_at DESC
         LIMIT 80
       `),
+      pool.query("SELECT value FROM site_settings WHERE key = 'payment_config'"),
     ]);
+    const { upi, usdt } = getActiveMerchants(merchantsRes.rows, configRes.rows[0]?.value || {});
     return res.json({
       merchants: merchantsRes.rows,
+      selected_merchants: { upi: upi?.id ?? null, usdt: usdt?.id ?? null },
       transactions: txnsRes.rows.map((t) => ({ ...t, amount: Number(t.amount) })),
     });
   } catch (err) {
@@ -367,21 +463,112 @@ router.get('/finance', async (_req, res) => {
  */
 router.post('/merchants', async (req, res) => {
   try {
-    const { provider, merchant_name, upi_or_address, api_key } = req.body || {};
-    if (!provider || !merchant_name || !upi_or_address) {
-      return res.status(400).json({ error: 'Provider, merchant name, and UPI/Address are required.' });
-    }
-    const masked = api_key ? `••••${String(api_key).slice(-4)}` : null;
+    const { merchant, error } = validateMerchantDetails(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const apiKey = String(req.body?.api_key || '').trim();
+    const masked = apiKey ? `••••${apiKey.slice(-4)}` : null;
     const { rows } = await pool.query(
       `INSERT INTO payment_merchants (provider, merchant_name, upi_or_address, api_key_masked, is_active)
        VALUES ($1, $2, $3, $4, TRUE)
        RETURNING *`,
-      [String(provider).trim(), String(merchant_name).trim(), String(upi_or_address).trim(), masked]
+      [merchant.provider, merchant.merchant_name, merchant.upi_or_address, masked]
     );
     return res.status(201).json({ merchant: rows[0] });
   } catch (err) {
     console.error('Create merchant error:', err);
     return res.status(500).json({ error: 'Failed to save merchant.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/merchants/:id
+ */
+router.patch('/merchants/:id', async (req, res) => {
+  try {
+    const merchantId = Number(req.params.id);
+    if (!Number.isInteger(merchantId) || merchantId <= 0 || merchantId > 2_147_483_647) {
+      return res.status(400).json({ error: 'Invalid merchant ID.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { rows: [current] } = await client.query(
+        'SELECT * FROM payment_merchants WHERE id = $1 FOR UPDATE',
+        [merchantId]
+      );
+      if (!current) return { error: 'Merchant not found.', status: 404 };
+
+      const { merchant, error } = validateMerchantDetails({ ...current, ...req.body });
+      if (error) return { error, status: 400 };
+      const apiKey = String(req.body?.api_key || '').trim();
+      const masked = apiKey ? `••••${apiKey.slice(-4)}` : current.api_key_masked;
+      const { rows: [updated] } = await client.query(
+        `UPDATE payment_merchants
+         SET provider = $2, merchant_name = $3, upi_or_address = $4, api_key_masked = $5
+         WHERE id = $1 RETURNING *`,
+        [merchantId, merchant.provider, merchant.merchant_name, merchant.upi_or_address, masked]
+      );
+      return { merchant: updated };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json(result);
+  } catch (err) {
+    console.error('Update merchant error:', err);
+    return res.status(500).json({ error: 'Failed to update the payment gateway.' });
+  }
+});
+
+/**
+ * POST /api/admin/merchants/selection
+ * Select a deposit merchant or advance to the next enabled UPI gateway.
+ */
+router.post('/merchants/selection', async (req, res) => {
+  try {
+    const requestedId = req.body?.merchant_id;
+    const rotate = requestedId === undefined;
+    const merchantId = Number(requestedId);
+    if (!rotate && (!Number.isSafeInteger(merchantId) || merchantId <= 0)) {
+      return res.status(400).json({ error: 'Invalid merchant ID.' });
+    }
+
+    const selected = await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO site_settings (key, value) VALUES ('payment_config', '{}'::jsonb)
+         ON CONFLICT (key) DO NOTHING`
+      );
+      const configRes = await client.query(
+        "SELECT value FROM site_settings WHERE key = 'payment_config' FOR UPDATE"
+      );
+      const { rows: merchants } = await client.query(
+        'SELECT * FROM payment_merchants WHERE is_active = TRUE ORDER BY id ASC FOR SHARE'
+      );
+      const config = configRes.rows[0].value || {};
+      let merchant;
+      if (rotate) {
+        const gateways = merchants.filter((entry) => !isUsdtMerchant(entry));
+        if (gateways.length > 0) {
+          const { upi } = getActiveMerchants(gateways, config);
+          const currentIndex = gateways.findIndex((entry) => entry.id === upi.id);
+          merchant = gateways[(currentIndex + 1) % gateways.length];
+        }
+      } else {
+        merchant = merchants.find((entry) => entry.id === merchantId);
+      }
+      if (!merchant) return null;
+
+      const key = isUsdtMerchant(merchant) ? 'active_usdt_merchant_id' : 'active_upi_merchant_id';
+      await client.query(
+        "UPDATE site_settings SET value = $1::jsonb, updated_at = NOW() WHERE key = 'payment_config'",
+        [{ ...config, [key]: merchant.id }]
+      );
+      return merchant;
+    });
+    if (!selected) {
+      return res.status(409).json({ error: rotate ? 'Enable a UPI gateway first.' : 'Enable this merchant before selecting it.' });
+    }
+    return res.json({ merchant: selected });
+  } catch (err) {
+    console.error('Select merchant error:', err);
+    return res.status(500).json({ error: 'Failed to select the deposit merchant.' });
   }
 });
 
@@ -427,13 +614,21 @@ router.post('/transactions/:id/decision', async (req, res) => {
     const decision = String(req.body?.decision || '').toUpperCase();
     const note = String(req.body?.note || '').trim();
 
-    if (!['APPROVE', 'REJECT'].includes(decision)) {
-      return res.status(400).json({ error: 'Decision must be APPROVE or REJECT.' });
+    const decisions = {
+      APPROVE: { status: 'APPROVED', note: 'Approved by Finance Admin' },
+      REJECT: { status: 'REJECTED', note: 'Rejected by Finance Admin' },
+      MARK_PAID: { status: 'COMPLETED', note: 'Marked paid by Finance Admin' },
+    };
+    if (!Object.hasOwn(decisions, decision)) {
+      return res.status(400).json({ error: 'Decision must be APPROVE, REJECT, or MARK_PAID.' });
     }
 
     const updatedTxn = await withTransaction(async (client) => {
       const txnRes = await client.query(
-        'SELECT * FROM wallet_transactions WHERE id = $1 FOR UPDATE',
+        `SELECT wt.*, u.created_at AS account_created_at
+         FROM wallet_transactions wt
+         JOIN users u ON u.id = wt.user_id
+         WHERE wt.id = $1 FOR UPDATE OF wt`,
         [txnId]
       );
       if (txnRes.rows.length === 0) {
@@ -442,14 +637,27 @@ router.post('/transactions/:id/decision', async (req, res) => {
         throw err;
       }
       const txn = txnRes.rows[0];
-      if (txn.status !== 'PENDING') {
-        const err = new Error(`Transaction already ${txn.status}.`);
+      const markPaid = decision === 'MARK_PAID';
+      const canDecide = markPaid
+        ? txn.txn_type === 'WITHDRAWAL' && txn.status === 'APPROVED'
+        : txn.status === 'PENDING';
+      if (!canDecide) {
+        const err = new Error(markPaid ? 'Only approved withdrawals can be marked paid.' : `Transaction already ${txn.status}.`);
         err.status = 409;
         throw err;
       }
 
-      const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
       const amount = Number(txn.amount);
+
+      if (txn.txn_type === 'WITHDRAWAL' && decision !== 'REJECT') {
+        const methodError = getWithdrawalMethodError(txn.rail, amount);
+        const waiting = txn.rail === 'UPI' && !getUpiEligibility(txn.account_created_at).eligible;
+        if (methodError || waiting) {
+          const err = new Error(methodError || UPI_WAIT_MESSAGE);
+          err.status = methodError ? 400 : 403;
+          throw err;
+        }
+      }
 
       if (txn.txn_type === 'DEPOSIT' && decision === 'APPROVE') {
         await client.query(
@@ -468,7 +676,7 @@ router.post('/transactions/:id/decision', async (req, res) => {
          SET status = $1, admin_note = $2, updated_at = NOW()
          WHERE id = $3
          RETURNING *`,
-        [nextStatus, note || (decision === 'APPROVE' ? 'Approved by Finance Admin' : 'Rejected by Finance Admin'), txnId]
+        [decisions[decision].status, note || decisions[decision].note, txnId]
       );
       return upd.rows[0];
     });

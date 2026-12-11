@@ -31,7 +31,7 @@ export default function App() {
   const [activeView, setActiveView] = useState(() => (isAdminPath() ? 'admin-login' : 'auth'));
   const [rooms, setRooms] = useState([]);
   const [activeRoomId, setActiveRoomId] = useState(null);
-  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletOpening, setWalletOpening] = useState(null);
   const [publicSettings, setPublicSettings] = useState({});
   const [toasts, setToasts] = useState([]);
   const [booting, setBooting] = useState(true);
@@ -161,6 +161,10 @@ export default function App() {
     );
   }
 
+  function openWallet(tab, rail) {
+    setWalletOpening({ tab, rail });
+  }
+
   function handleEnterRoom(roomId) {
     setActiveRoomId(roomId);
     navigateView('live');
@@ -195,13 +199,13 @@ export default function App() {
           if (view === 'lobby') refreshRooms();
           navigateView(view);
         }}
-        onOpenWallet={() => setWalletOpen(true)}
+        onOpenWallet={() => openWallet()}
         onLogoutPlayer={handleLogoutPlayer}
         onLogoutAdmin={handleLogoutAdmin}
         activeRoomId={activeRoomId}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20">
+      <main className={`flex-1 w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20 ${activeView === 'lobby' ? 'max-w-[88rem]' : 'max-w-7xl'}`}>
         {booting ? (
           <div className="glass-card rounded-3xl p-10 text-center text-sm font-bold text-slate-500">
             Loading Tambola Win Pro...
@@ -230,6 +234,7 @@ export default function App() {
         ) : activeView === 'live' ? (
           <LiveArenaView
             roomId={activeRoomId}
+            playerId={user.id}
             currency={currency}
             onBackToLobby={() => {
               refreshRooms();
@@ -242,7 +247,7 @@ export default function App() {
           <AccountView
             user={user}
             currency={currency}
-            onOpenWallet={() => setWalletOpen(true)}
+            onOpenWallet={() => openWallet()}
             onEnterRoom={handleEnterRoom}
             addToast={addToast}
           />
@@ -257,15 +262,15 @@ export default function App() {
             onEnterRoom={handleEnterRoom}
             onRefreshRooms={refreshRooms}
             onUpdateBalances={handleUpdateBalances}
-            onOpenWallet={() => setWalletOpen(true)}
+            onOpenWallet={openWallet}
             addToast={addToast}
           />
         )}
       </main>
 
       <WalletModal
-        open={walletOpen}
-        onClose={() => setWalletOpen(false)}
+        opening={walletOpening}
+        onClose={() => setWalletOpening(null)}
         currency={currency}
         onUpdateBalances={handleUpdateBalances}
         addToast={addToast}

@@ -89,7 +89,7 @@ export default function AdminLoginView({ onAdminAuthenticated, onBackToPlayer, a
             disabled={loading}
             className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-display font-extrabold text-sm shadow-lg transition disabled:opacity-60"
           >
-            {loading ? 'Verifying...' : 'Unlock Admin Control Panel'}
+            {loading ? 'Signing in...' : 'Sign in'}
           </button>
         </form>
 

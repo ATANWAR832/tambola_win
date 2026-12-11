@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
+import PaymentGatewayForm from './PaymentGatewayForm.jsx';
 
 const TIER_DEFAULT_PRICES = {
   STARTER: '50',
@@ -9,13 +10,84 @@ const TIER_DEFAULT_PRICES = {
   DIAMOND: '500',
   MEGA_JACKPOT: '1000',
 };
+const TICKET_PRICES = [10, 30, 50, 100, 200, 250, 300, 400, 500, 1000];
+
+function AdminUsdtPopup({ onDismiss, onOpenFinance }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="admin-usdt-title"
+      aria-describedby="admin-usdt-description"
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onDismiss();
+      }}
+      className="m-auto w-[calc(100%_-_2rem)] max-w-xl rounded-3xl border border-amber-300 bg-emerald-950 p-0 text-white shadow-2xl backdrop:bg-slate-950/60"
+    >
+      <div className="relative bg-gradient-to-br from-emerald-950 via-teal-900 to-amber-950 p-5 sm:p-7">
+        <button
+          type="button"
+          aria-label="Dismiss USDT popup"
+          onClick={onDismiss}
+          className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-xl bg-white/10 text-sm hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
+        >
+          <i className="fa-solid fa-xmark" aria-hidden="true" />
+        </button>
+        <div className="flex items-start gap-3.5 pr-10 sm:gap-4">
+          <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-amber-300 font-display text-2xl font-black text-emerald-950 sm:size-12">
+            ₮
+          </span>
+          <div>
+            <h2 id="admin-usdt-title" className="font-display text-xl font-black leading-tight sm:text-2xl">
+              USDT (BEP20) deposits and withdrawals
+            </h2>
+            <p id="admin-usdt-description" className="mt-2 text-sm leading-relaxed text-emerald-50">
+              Review deposit references, withdrawal quotes, and payout status in the finance queue.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenFinance('queue')}
+            className="rounded-xl bg-amber-300 px-4 py-2.5 font-display text-sm font-extrabold text-emerald-950 hover:bg-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
+          >
+            View USDT Transactions
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenFinance('gateways')}
+            className="rounded-xl border border-white/40 bg-white/10 px-4 py-2.5 font-display text-sm font-extrabold text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
+          >
+            Manage Payment Gateways
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 export default function AdminDashboardView({ currency, onSettingsUpdated, addToast }) {
   const [activeTab, setActiveTab] = useState('rooms');
+  const [showUsdtPopup, setShowUsdtPopup] = useState(true);
   const [stats, setStats] = useState({});
   const [rooms, setRooms] = useState([]);
+  const [roomAutomation, setRoomAutomation] = useState(null);
+  const [savingRoomAutomation, setSavingRoomAutomation] = useState(false);
   const [users, setUsers] = useState([]);
   const [merchants, setMerchants] = useState([]);
+  const [selectedMerchants, setSelectedMerchants] = useState({});
   const [transactions, setTransactions] = useState([]);
   const [supportTickets, setSupportTickets] = useState([]);
   const [settings, setSettings] = useState({
@@ -32,7 +104,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   const [newTicketPrice, setNewTicketPrice] = useState('100');
   const [newMaxTickets, setNewMaxTickets] = useState('600');
   const [newMins, setNewMins] = useState('5');
-  const [newDrawInterval, setNewDrawInterval] = useState('5');
+  const [newDrawInterval, setNewDrawInterval] = useState('6');
+  const [roomTitles, setRoomTitles] = useState({});
 
   // Users search & custom balance adjust state
   const [userSearch, setUserSearch] = useState('');
@@ -40,10 +113,12 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
 
   // Finance filter & merchant creation state
   const [txnFilter, setTxnFilter] = useState('ALL');
-  const [merchantProvider, setMerchantProvider] = useState('Paytm Primary Merchant');
-  const [merchantName, setMerchantName] = useState('');
-  const [merchantUpi, setMerchantUpi] = useState('');
-  const [merchantApiKey, setMerchantApiKey] = useState('');
+  const [usdtOnly, setUsdtOnly] = useState(false);
+  const financeQueueRef = useRef(null);
+  const gatewaysRef = useRef(null);
+  const gatewayFormRef = useRef(null);
+  const financeScrollTarget = useRef(null);
+  const [editingMerchant, setEditingMerchant] = useState(null);
 
   // Support filter & reply drafts
   const [supportFilter, setSupportFilter] = useState('ALL');
@@ -61,8 +136,10 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       ]);
       setStats(ov.stats);
       setRooms(rm.rooms);
+      setRoomAutomation(rm.automation);
       setUsers(us.users);
       setMerchants(fin.merchants);
+      setSelectedMerchants(fin.selected_merchants || {});
       setTransactions(fin.transactions);
       setSupportTickets(sup.tickets);
       setSettings(cfg.settings);
@@ -74,6 +151,67 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'finance' || !financeScrollTarget.current) return;
+    const target = financeScrollTarget.current === 'queue' ? financeQueueRef : gatewaysRef;
+    financeScrollTarget.current = null;
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView({ block: 'start' });
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!editingMerchant || activeTab !== 'finance') return;
+    gatewayFormRef.current?.querySelector('#merchant-upi-input')?.focus({ preventScroll: true });
+    gatewayFormRef.current?.scrollIntoView({ block: 'start' });
+  }, [activeTab, editingMerchant]);
+
+  function openFinance(target) {
+    financeScrollTarget.current = target;
+    setShowUsdtPopup(false);
+    setTxnFilter('ALL');
+    setUsdtOnly(target === 'queue');
+    setActiveTab('finance');
+  }
+
+  const automaticRoomsEnabled = roomAutomation?.enabled === true;
+  useEffect(() => {
+    if (!automaticRoomsEnabled || activeTab !== 'rooms') return;
+
+    let active = true;
+    let timer;
+    async function refreshRooms() {
+      try {
+        const { rooms: currentRooms, automation } = await api.admin.getRooms();
+        if (active) {
+          setRooms(currentRooms);
+          setRoomAutomation(automation);
+        }
+      } catch {
+        // Keep showing the most recent room list while the API reconnects.
+      } finally {
+        if (active) timer = window.setTimeout(refreshRooms, 5000);
+      }
+    }
+    timer = window.setTimeout(refreshRooms, 5000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, automaticRoomsEnabled]);
+
+  async function handleRoomAutomation() {
+    setSavingRoomAutomation(true);
+    try {
+      const { automation } = await api.admin.setRoomAutomation(!automaticRoomsEnabled);
+      setRoomAutomation(automation);
+      await loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setSavingRoomAutomation(false);
+    }
+  }
 
   async function handleCreateRoom(e) {
     e.preventDefault();
@@ -89,6 +227,48 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       setNewTitle('');
       addToast('Contest room launched!', 'success');
       await loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }
+
+  async function saveRoom(roomId, changes) {
+    const { room } = await api.admin.updateRoom(roomId, changes);
+    setRooms((current) => current.map((item) => item.id === roomId ? { ...item, ...room } : item));
+  }
+
+  async function handleRenameRoom(e, roomId) {
+    e.preventDefault();
+    try {
+      await saveRoom(roomId, { title: roomTitles[roomId] });
+      setRoomTitles((current) => {
+        const titles = { ...current };
+        delete titles[roomId];
+        return titles;
+      });
+      addToast('Contest title saved.', 'success');
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }
+
+  async function handlePoolSettings(e, roomId) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const capacity = fields.get('capacity');
+    const startDelay = fields.get('start_delay');
+    if (!capacity && !startDelay) {
+      addToast('Enter a new ticket capacity or start delay.', 'error');
+      return;
+    }
+    try {
+      await saveRoom(roomId, {
+        max_tickets: capacity ? Number(capacity) : undefined,
+        starts_in_mins: startDelay ? Number(startDelay) : undefined,
+      });
+      form.reset();
+      addToast('Contest settings saved.', 'success');
     } catch (err) {
       addToast(err.message, 'error');
     }
@@ -145,19 +325,30 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     }
   }
 
-  async function handleCreateMerchant(e) {
-    e.preventDefault();
+  async function handleSaveMerchant(details) {
+    if (editingMerchant) {
+      await api.admin.updateMerchant(editingMerchant.id, details);
+      setEditingMerchant(null);
+    } else {
+      await api.admin.createMerchant(details);
+    }
+    addToast('Payment gateway saved.', 'success');
+    await loadAll();
+  }
+
+  async function handleSelectMerchant(merchantId) {
     try {
-      await api.admin.createMerchant({
-        provider: merchantProvider,
-        merchant_name: merchantName,
-        upi_or_address: merchantUpi,
-        api_key: merchantApiKey,
-      });
-      setMerchantName('');
-      setMerchantUpi('');
-      setMerchantApiKey('');
-      addToast('Payment merchant saved!', 'success');
+      const { merchant } = await api.admin.selectMerchant(merchantId);
+      addToast(`${merchant.merchant_name} is selected for deposits.`, 'success');
+      await loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }
+
+  async function handleToggleMerchant(merchantId) {
+    try {
+      await api.admin.toggleMerchant(merchantId);
       await loadAll();
     } catch (err) {
       addToast(err.message, 'error');
@@ -167,6 +358,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   async function handleDeleteMerchant(merchantId) {
     try {
       await api.admin.deleteMerchant(merchantId);
+      if (editingMerchant?.id === merchantId) setEditingMerchant(null);
       addToast('Merchant removed.', 'success');
       await loadAll();
     } catch (err) {
@@ -177,7 +369,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   async function handleTxnDecision(txnId, decision) {
     try {
       await api.admin.decideTransaction(txnId, decision);
-      addToast(`Transaction #${txnId} ${decision}D.`, 'success');
+      const action = { APPROVE: 'approved', REJECT: 'rejected', MARK_PAID: 'marked paid' };
+      addToast(`Transaction #${txnId} ${action[decision]}.`, 'success');
       await loadAll();
     } catch (err) {
       addToast(err.message, 'error');
@@ -219,8 +412,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     );
   });
 
-  const filteredTxns = transactions.filter((t) =>
-    txnFilter === 'ALL' ? true : t.status === txnFilter
+  const filteredTxns = transactions.filter((txn) =>
+    (txnFilter === 'ALL' || txn.status === txnFilter) && (!usdtOnly || txn.rail === 'USDT_BEP20')
   );
 
   const filteredSupport = supportTickets.filter((t) =>
@@ -228,9 +421,9 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   );
 
   const tabs = [
-    { id: 'rooms', label: 'Rooms & Live Caller', icon: 'fa-dice' },
-    { id: 'users', label: 'Users & Wallets', icon: 'fa-users' },
-    { id: 'finance', label: 'Finance & Merchants', icon: 'fa-indian-rupee-sign' },
+    { id: 'rooms', label: 'Contest Pools', icon: 'fa-dice' },
+    { id: 'users', label: 'Players & Wallets', icon: 'fa-users' },
+    { id: 'finance', label: 'Gateways & Payouts', icon: 'fa-indian-rupee-sign' },
     { id: 'support', label: 'Support Desk', icon: 'fa-headset' },
     { id: 'settings', label: 'Settings', icon: 'fa-sliders' },
   ];
@@ -239,11 +432,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     <section id="view-admin-dashboard" className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="px-2.5 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black uppercase tracking-wider">
-            MASTER CONTROL PANEL
-          </span>
-          <h1 className="font-display font-black text-2xl text-slate-900 mt-1">
-            Tambola Win Pro Admin Console
+          <h1 className="font-display font-black text-2xl text-slate-900">
+            Tambola Win Pro Operations
           </h1>
         </div>
         <button
@@ -254,16 +444,20 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
           <i className="fa-solid fa-rotate" />
           <span>Refresh Live Data</span>
         </button>
+        {showUsdtPopup && (
+          <AdminUsdtPopup onDismiss={() => setShowUsdtPopup(false)} onOpenFinance={openFinance} />
+        )}
       </div>
 
       {/* Overview KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {[
           { label: 'Total Players', value: stats.total_users ?? 0 },
           { label: 'Live Rooms', value: stats.live_rooms ?? 0 },
           { label: 'Tickets Sold', value: stats.total_tickets_sold ?? 0 },
           { label: 'Prizes Paid', value: formatMoney(stats.total_prize_payouts ?? 0, currency) },
           { label: 'Pending Deposits', value: stats.pending_deposits ?? 0 },
+          { label: 'Pending Withdrawals', value: stats.pending_withdrawals ?? 0 },
           { label: 'Open Support', value: stats.open_support_tickets ?? 0 },
         ].map((card) => (
           <div key={card.label} className="glass-card rounded-2xl p-4">
@@ -295,10 +489,42 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       {/* ROOMS TAB */}
       {activeTab === 'rooms' && (
         <div id="admin-tab-rooms" className="space-y-5">
+          {roomAutomation && (
+            <section
+              aria-labelledby="automatic-rooms-heading"
+              className="glass-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5"
+            >
+              <div className="space-y-1">
+                <h2 id="automatic-rooms-heading" className="font-display text-sm font-black text-slate-900">
+                  Automatic rooms
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Each room starts {roomAutomation.starts_in_mins} minutes after it is created.
+                  The next room is created when the current automatic room finishes.
+                </p>
+                <p className="text-xs font-semibold text-slate-700">
+                  {roomAutomation.title} · {formatMoney(roomAutomation.ticket_price, 'INR')} per ticket · {roomAutomation.max_tickets} tickets
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRoomAutomation}
+                disabled={savingRoomAutomation}
+                className={`rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60 ${
+                  automaticRoomsEnabled ? 'bg-slate-100 text-slate-800' : 'bg-emerald-600 text-white'
+                }`}
+              >
+                {automaticRoomsEnabled ? 'Disable automatic rooms' : 'Enable automatic rooms'}
+              </button>
+            </section>
+          )}
           <form
             onSubmit={handleCreateRoom}
             className="glass-card rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
           >
+            <h2 className="sm:col-span-6 font-display text-sm font-black text-slate-900">
+              Create Contest Pool
+            </h2>
             <div className="sm:col-span-2">
               <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
                 Room Title *
@@ -341,18 +567,22 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 Price (₹) &amp; Cap
               </label>
               <div className="grid grid-cols-2 gap-1.5">
-                <input
-                  type="number"
-                  min={10}
+                <select
                   value={newTicketPrice}
                   onChange={(e) => setNewTicketPrice(e.target.value)}
                   aria-label="Ticket Price INR"
                   className="w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-300 text-xs font-bold"
-                />
+                >
+                  {TICKET_PRICES.map((price) => (
+                    <option key={price} value={price}>{formatMoney(price, 'INR')}</option>
+                  ))}
+                </select>
                 <input
                   id="admin-new-maxtickets"
                   type="number"
                   min={10}
+                  max={600}
+                  required
                   value={newMaxTickets}
                   onChange={(e) => setNewMaxTickets(e.target.value)}
                   aria-label="Max Tickets"
@@ -369,7 +599,9 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 <input
                   id="admin-new-mins"
                   type="number"
-                  min={0}
+                  min={1}
+                  max={60}
+                  required
                   value={newMins}
                   onChange={(e) => setNewMins(e.target.value)}
                   aria-label="Starts in minutes"
@@ -405,6 +637,9 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                     <span className="font-mono text-xs font-black text-emerald-800">
                       {r.room_code}
                     </span>
+                    {r.auto_created && (
+                      <span className="text-[10px] font-bold text-emerald-800">Automatic</span>
+                    )}
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                         r.status === 'LIVE'
@@ -421,13 +656,65 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                       {r.max_tickets} sold
                     </span>
                   </div>
-                  <div className="font-display font-black text-base text-slate-900">{r.title}</div>
+                  <form onSubmit={(e) => handleRenameRoom(e, r.id)} className="flex flex-wrap gap-2 pt-1">
+                    <input
+                      aria-label={`Title for contest ${r.room_code}`}
+                      value={roomTitles[r.id] ?? r.title}
+                      minLength={3}
+                      required
+                      onChange={(e) => setRoomTitles((current) => ({ ...current, [r.id]: e.target.value }))}
+                      className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!roomTitles[r.id]?.trim() || roomTitles[r.id].trim() === r.title}
+                      className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      Save Title
+                    </button>
+                  </form>
                   <div className="text-[11px] font-semibold text-slate-600">
                     Current Ball: <strong>{r.current_ball || '--'}</strong> (
                     {(r.called_numbers || []).length}/90 called) • Claims:{' '}
                     <strong>{r.claims_count ?? 0}</strong> • Pool:{' '}
                     <strong>{formatMoney(r.prize_pool, currency)}</strong>
                   </div>
+                  {r.status === 'UPCOMING' && (
+                    <p className="text-[11px] text-slate-600">
+                      Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                    </p>
+                  )}
+                  {r.status !== 'COMPLETED' && (
+                    <form onSubmit={(e) => handlePoolSettings(e, r.id)} className="flex flex-wrap items-end gap-2 pt-2">
+                      <label className="text-[11px] font-bold text-slate-700">
+                        Ticket capacity
+                        <input
+                          name="capacity"
+                          type="number"
+                          min={Math.max(10, r.tickets_sold)}
+                          max={600}
+                          placeholder={String(r.max_tickets)}
+                          className="mt-1 block w-24 rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                        />
+                      </label>
+                      {r.status === 'UPCOMING' && (
+                        <label className="text-[11px] font-bold text-slate-700">
+                          Start in minutes
+                          <input
+                            name="start_delay"
+                            type="number"
+                            min={1}
+                            max={60}
+                            placeholder="1–60"
+                            className="mt-1 block w-24 rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                          />
+                        </label>
+                      )}
+                      <button type="submit" className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800">
+                        Save Pool Settings
+                      </button>
+                    </form>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -579,125 +866,124 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       {/* FINANCE TAB */}
       {activeTab === 'finance' && (
         <div id="admin-tab-finance" className="space-y-5">
-          <form
-            onSubmit={handleCreateMerchant}
-            className="glass-card rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
-          >
-            <div>
-              <label className="block text-[10px] font-extrabold text-amber-800 uppercase mb-1">
-                Provider
-              </label>
-              <select
-                id="merchant-provider-input"
-                value={merchantProvider}
-                onChange={(e) => setMerchantProvider(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-extrabold"
-              >
-                <option value="Paytm Primary Merchant">Paytm Primary Merchant</option>
-                <option value="PhonePe Business">PhonePe Business</option>
-                <option value="GPay Merchant">GPay Merchant</option>
-                <option value="USDT_BEP20">USDT (BEP20)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] font-extrabold text-amber-800 uppercase mb-1">
-                Merchant Name
-              </label>
-              <input
-                id="merchant-name-input"
-                type="text"
-                required
-                value={merchantName}
-                onChange={(e) => setMerchantName(e.target.value)}
-                placeholder="TambolaWinPro"
-                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-bold"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-extrabold text-amber-800 uppercase mb-1">
-                UPI ID / Wallet Address
-              </label>
-              <input
-                id="merchant-upi-input"
-                type="text"
-                required
-                value={merchantUpi}
-                onChange={(e) => setMerchantUpi(e.target.value)}
-                placeholder="tambolawin@paytm"
-                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-mono font-bold"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-extrabold text-amber-800 uppercase mb-1">
-                API Key (Optional)
-              </label>
-              <input
-                id="merchant-apikey-input"
-                type="text"
-                value={merchantApiKey}
-                onChange={(e) => setMerchantApiKey(e.target.value)}
-                placeholder="key_live_..."
-                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-mono font-bold"
-              />
-            </div>
-            <button
-              type="submit"
-              className="py-2 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow"
-            >
-              Add Merchant
-            </button>
-          </form>
-
-          <div className="glass-card rounded-3xl p-5 space-y-3">
-            <h3 className="font-display font-black text-sm text-slate-900">
-              Configured Payment Merchants
-            </h3>
-            <div id="admin-merchants-list" className="space-y-2">
-              {merchants.map((m) => (
-                <div
-                  key={m.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
-                >
-                  <div>
-                    <strong>{m.provider}</strong> ({m.merchant_name}) —{' '}
-                    <span className="font-mono text-emerald-800">{m.upi_or_address}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => api.admin.toggleMerchant(m.id).then(loadAll)}
-                      className={`px-3 py-1 rounded-lg font-extrabold ${
-                        m.is_active
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {m.is_active ? 'ACTIVE' : 'INACTIVE'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMerchant(m.id)}
-                      className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700 font-bold"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div ref={gatewayFormRef} className="scroll-mt-24">
+            <PaymentGatewayForm
+              key={editingMerchant?.id ?? 'new'}
+              merchant={editingMerchant}
+              onSave={handleSaveMerchant}
+              onCancel={() => setEditingMerchant(null)}
+            />
           </div>
 
-          <div className="glass-card rounded-3xl p-5 space-y-3">
+          <section
+            ref={gatewaysRef}
+            tabIndex={-1}
+            aria-labelledby="admin-payment-gateways-heading"
+            className="glass-card scroll-mt-24 rounded-3xl p-5 space-y-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display font-black text-sm text-slate-900">
+              <h3 id="admin-payment-gateways-heading" className="font-display font-black text-sm text-slate-900">
+                Payment Gateways
+              </h3>
+              <button
+                type="button"
+                onClick={() => handleSelectMerchant()}
+                disabled={merchants.filter((m) => m.is_active && m.provider !== 'USDT_BEP20').length < 2}
+                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                Rotate UPI Gateway
+              </button>
+            </div>
+            <div id="admin-merchants-list" className="space-y-2">
+              {merchants.map((m) => {
+                const rail = m.provider === 'USDT_BEP20' ? 'usdt' : 'upi';
+                const selected = m.id === selectedMerchants[rail];
+                return (
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <strong>{m.provider}</strong> ({m.merchant_name}) —{' '}
+                    <span className="break-all font-mono text-emerald-800">{m.upi_or_address}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Edit ${m.merchant_name}`}
+                        onClick={() => setEditingMerchant(m)}
+                        className="rounded-lg bg-slate-200 px-2.5 py-1 font-bold text-slate-800 hover:bg-slate-300"
+                      >
+                        Edit
+                      </button>
+                      {selected ? (
+                        <span className="rounded-lg bg-emerald-100 px-2.5 py-1 font-bold text-emerald-900">
+                          Selected for {rail.toUpperCase()} deposits
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectMerchant(m.id)}
+                          disabled={!m.is_active}
+                          className="rounded-lg bg-indigo-100 px-2.5 py-1 font-bold text-indigo-800 disabled:opacity-50"
+                        >
+                          Select for deposits
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMerchant(m.id)}
+                        className={`px-3 py-1 rounded-lg font-extrabold ${
+                          m.is_active
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {m.is_active ? 'Disable' : 'Enable'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMerchant(m.id)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700 font-bold"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section
+            ref={financeQueueRef}
+            tabIndex={-1}
+            aria-labelledby="admin-finance-queue-heading"
+            className="glass-card scroll-mt-24 rounded-3xl p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="admin-finance-queue-heading" className="font-display font-black text-sm text-slate-900">
                 Deposit &amp; Withdrawal Queue
               </h3>
-              <div className="flex gap-1.5">
-                {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((st) => (
+              <button
+                type="button"
+                aria-pressed={usdtOnly}
+                onClick={() => setUsdtOnly((current) => !current)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                  usdtOnly
+                    ? 'border-emerald-300 bg-emerald-100 text-emerald-950'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                USDT only
+              </button>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Transaction status">
+                {['ALL', 'PENDING', 'APPROVED', 'COMPLETED', 'REJECTED'].map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setTxnFilter(st)}
+                    aria-pressed={txnFilter === st}
                     className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${
                       txnFilter === st
                         ? 'bg-slate-900 text-white'
@@ -711,6 +997,11 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             </div>
 
             <div id="admin-transactions-list" className="space-y-2">
+              {filteredTxns.length === 0 && (
+                <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                  {usdtOnly ? 'No recent USDT transactions match this view.' : 'No recent transactions match this view.'}
+                </p>
+              )}
               {filteredTxns.map((t) => (
                 <div
                   key={t.id}
@@ -718,12 +1009,19 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 >
                   <div>
                     <div className="font-bold text-slate-900">
-                      #{t.id} • {t.txn_type} ({t.rail}) — {formatMoney(t.amount, currency)}
+                      #{t.id} • {t.txn_type} ({t.rail}) — {t.usdt_quote
+                        ? formatMoney(t.amount, 'INR', 2)
+                        : formatMoney(t.amount, currency)}
                     </div>
                     <div className="text-[11px] text-slate-500">
                       {t.full_name} ({t.email}) • Ref/Dest:{' '}
                       <span className="font-mono">{t.reference_code || t.destination || '-'}</span>
                     </div>
+                    {t.usdt_quote && (
+                      <div className="text-[11px] font-semibold text-slate-700">
+                        Payout {t.usdt_quote.net_usdt} USDT · Fee {t.usdt_quote.fee_usdt} USDT
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <span
@@ -755,11 +1053,20 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                         </button>
                       </>
                     )}
+                    {t.txn_type === 'WITHDRAWAL' && t.status === 'APPROVED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleTxnDecision(t.id, 'MARK_PAID')}
+                        className="px-3 py-1 rounded-lg bg-slate-900 text-white font-bold"
+                      >
+                        Mark Paid
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          </section>
         </div>
       )}
 

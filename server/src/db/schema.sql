@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS contest_rooms (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS auto_created BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS single_prize_per_player BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_active_automatic_rooms
+  ON contest_rooms (id) WHERE auto_created AND status <> 'COMPLETED';
+
 CREATE TABLE IF NOT EXISTS tickets (
   id SERIAL PRIMARY KEY,
   room_id INTEGER NOT NULL REFERENCES contest_rooms(id) ON DELETE CASCADE,
@@ -101,6 +107,11 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wallet_txn_user ON wallet_transactions(user_id, created_at DESC);
+
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS usdt_quote JSONB;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txn_usdt_quote
+  ON wallet_transactions ((usdt_quote->>'id')) WHERE usdt_quote IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS support_tickets (
   id SERIAL PRIMARY KEY,

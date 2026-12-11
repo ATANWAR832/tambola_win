@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, getPlayerToken } from '../api/client.js';
-import { formatMoney } from '../utils/currency.js';
+import { formatMoney, formatPrizeMoney } from '../utils/currency.js';
 
 export default function LiveArenaView({
   roomId,
+  playerId,
   currency,
   onBackToLobby,
   onUpdateBalances,
@@ -77,6 +78,11 @@ export default function LiveArenaView({
       );
     });
 
+    es.addEventListener('room_config', (e) => {
+      const updates = JSON.parse(e.data);
+      setRoom((prev) => (prev ? { ...prev, ...updates } : prev));
+    });
+
     es.addEventListener('claim_won', (e) => {
       const payload = JSON.parse(e.data);
       setClaims((prev) => {
@@ -128,7 +134,7 @@ export default function LiveArenaView({
       );
       setRoom((prev) => (prev ? { ...prev, status: res.room_status } : prev));
       addToast(
-        `Claim Verified! Won ${formatMoney(res.claim.payout_amount, currency)} for ${res.claim.prize_label}!`,
+        `Claim Verified! Won ${formatPrizeMoney(res.claim.payout_amount, currency)} for ${res.claim.prize_label}!`,
         'success'
       );
     } catch (err) {
@@ -184,6 +190,8 @@ export default function LiveArenaView({
   for (const c of claims) {
     claimCountsByKey[c.prize_key] = (claimCountsByKey[c.prize_key] || 0) + 1;
   }
+  const wonPrizeInRoom = room.single_prize_per_player
+    && claims.some((claim) => claim.is_mine || claim.user_id === playerId);
 
   return (
     <section id="view-player-live" className="space-y-5">
@@ -221,7 +229,7 @@ export default function LiveArenaView({
                 {room.room_code}
               </span>
               <span className="text-xs font-bold text-emerald-700">
-                • Pool {formatMoney(room.prize_pool, currency)}
+                • Pool {formatPrizeMoney(room.prize_pool, currency)}
               </span>
             </div>
             <h2
@@ -320,6 +328,11 @@ export default function LiveArenaView({
                   ? 'Auto-Daub marks called numbers automatically. Hit Claim as soon as a prize qualifies!'
                   : 'Tap called numbers on your ticket to daub manually, then hit Claim!'}
               </div>
+              {wonPrizeInRoom && (
+                <div role="status" className="mt-1 text-xs font-bold text-emerald-900">
+                  You won a prize in this room. Each player can win one pattern.
+                </div>
+              )}
             </div>
 
             {room.status !== 'COMPLETED' && tickets.length < 12 && (
@@ -419,6 +432,8 @@ export default function LiveArenaView({
                         );
                         const totalForPrize = claimCountsByKey[prize.key] || 0;
                         const slotsFull = totalForPrize >= prize.max_winners;
+                        const waitingForFirst = prize.key === 'SECOND_FULL_HOUSE'
+                          && !claimCountsByKey.FULL_HOUSE;
                         const isBusy = claimingKey === `${ticket.id}:${prize.key}`;
 
                         return (
@@ -428,6 +443,8 @@ export default function LiveArenaView({
                             disabled={
                               claimedOnThisTicket ||
                               slotsFull ||
+                              waitingForFirst ||
+                              wonPrizeInRoom ||
                               isBusy ||
                               room.status === 'UPCOMING'
                             }
@@ -435,7 +452,7 @@ export default function LiveArenaView({
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-display font-extrabold border transition flex items-center gap-1.5 ${
                               claimedOnThisTicket
                                 ? 'bg-emerald-600 text-white border-emerald-600'
-                                : slotsFull
+                                : slotsFull || waitingForFirst || wonPrizeInRoom
                                   ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                                   : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
                             }`}
@@ -445,10 +462,12 @@ export default function LiveArenaView({
                                 ? `✓ ${prize.label}`
                                 : slotsFull
                                   ? `${prize.label} (Full)`
-                                  : `Claim ${prize.label}`}
+                                  : waitingForFirst
+                                    ? `${prize.label} (after 1st)`
+                                    : `Claim ${prize.label}`}
                             </span>
                             <span className="opacity-80">
-                              ({formatMoney(prize.payout_per_winner, currency)})
+                              ({formatPrizeMoney(prize.payout_per_winner, currency)})
                             </span>
                           </button>
                         );
@@ -524,7 +543,7 @@ export default function LiveArenaView({
                       <div className="text-[10px] font-mono text-slate-500">{c.ticket_code}</div>
                     </div>
                     <span className="font-display font-black text-emerald-700">
-                      +{formatMoney(c.payout_amount, currency)}
+                      +{formatPrizeMoney(c.payout_amount, currency)}
                     </span>
                   </div>
                 ))

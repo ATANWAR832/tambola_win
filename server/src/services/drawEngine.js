@@ -1,10 +1,12 @@
 import { pool, withTransaction } from '../db/pool.js';
 import { pickNextBall } from '../utils/tambola.js';
+import { ensureAutomaticRoom } from './contestRooms.js';
 
 const roomSubscribers = new Map();
 const lastDrawTimestamp = new Map();
 let engineTimer = null;
 let tickInFlight = false;
+let nextAutomaticRoomCheck = 0;
 
 /**
  * Subscribe an Express SSE response stream to live updates for a room.
@@ -126,6 +128,10 @@ async function runEngineTick() {
         await callNextBallForRoom(room.id);
       }
     }
+    if (now >= nextAutomaticRoomCheck) {
+      nextAutomaticRoomCheck = now + 5000;
+      await ensureAutomaticRoom();
+    }
   } catch (err) {
     console.error('Draw engine tick error:', err.message);
   } finally {
@@ -149,4 +155,5 @@ export function stopDrawEngine() {
     clearInterval(engineTimer);
     engineTimer = null;
   }
+  nextAutomaticRoomCheck = 0;
 }

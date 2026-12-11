@@ -16,53 +16,58 @@ export default function Header({
   const totalBalance = user ? Number(user.deposit_balance) + Number(user.winning_balance) : 0;
 
   const navItems = [
-    { id: 'lobby', label: 'Lobby', icon: 'fa-trophy' },
-    { id: 'live', label: 'Live Arena', icon: 'fa-circle-dot', needsRoom: true },
-    { id: 'account', label: 'My Account', icon: 'fa-user-shield' },
-    { id: 'refer', label: 'Refer & Earn', icon: 'fa-gift' },
-    { id: 'support', label: 'Support', icon: 'fa-headset' },
+    { id: 'lobby', label: 'Contests', icon: 'fa-trophy', iconColor: 'bg-amber-100 text-amber-700' },
+    { id: 'live', label: 'Live Game Room', icon: 'fa-tower-broadcast', iconColor: 'bg-orange-100 text-orange-700', needsRoom: true },
+    { id: 'wallet', label: 'Wallet', icon: 'fa-wallet', iconColor: 'bg-emerald-100 text-emerald-700' },
+    { id: 'account', label: 'Account', icon: 'fa-user-shield', iconColor: 'bg-violet-100 text-violet-700' },
+    { id: 'refer', label: 'Refer & Earn', icon: 'fa-gift', iconColor: 'bg-pink-100 text-pink-700' },
+    { id: 'support', label: 'Support Desk', icon: 'fa-headset', iconColor: 'bg-sky-100 text-sky-700' },
   ];
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-emerald-100 shadow-sm">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+      <div className={`${user && !admin ? 'max-w-[88rem]' : 'max-w-7xl'} mx-auto px-3 sm:px-6 h-16 sm:h-[4.5rem] flex items-center justify-between gap-2`}>
         <button
           type="button"
           onClick={() => {
             if (admin) return;
             onNavigate(user ? 'lobby' : 'auth');
           }}
-          className="flex items-center gap-2.5 text-left"
+          aria-label="Tambola Win Pro"
+          className="flex min-w-0 items-center gap-1.5 text-left sm:gap-2"
         >
-          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 via-teal-600 to-amber-500 text-white font-display font-black text-base flex items-center justify-center shadow-md shrink-0">
+          <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-amber-500 text-white font-display font-black text-sm sm:text-base flex items-center justify-center shadow-md shrink-0">
             TW
           </div>
-          <div>
-            <div className="font-display font-black text-lg sm:text-xl leading-none tracking-tight">
+          <div className="min-w-0">
+            <div className="truncate font-display font-black text-sm sm:text-xl leading-none tracking-tight">
               <span className="text-slate-900">Tambola</span>
               <span className="text-emerald-600">Win</span>
               <span className="text-amber-600">Pro</span>
             </div>
-            <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+            <div className="hidden sm:block text-[11px] font-bold text-emerald-700 mt-0.5">
               tambolawin.com • 600-Player Pools
             </div>
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
-          <select
-            id="currency-selector"
-            aria-label="Select Currency"
-            value={currency}
-            onChange={(e) => onCurrencyChange(e.target.value)}
-            className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-extrabold text-emerald-900 cursor-pointer outline-none"
-          >
-            {Object.values(CURRENCIES).map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="relative shrink-0">
+            <select
+              id="currency-selector"
+              aria-label="Select Currency"
+              value={currency}
+              onChange={(e) => onCurrencyChange(e.target.value)}
+              className="w-[3.65rem] appearance-none rounded-xl border border-emerald-200 bg-emerald-50 py-1.5 pl-1.5 pr-4 text-[11px] font-extrabold text-emerald-900 cursor-pointer sm:w-auto sm:pl-2.5 sm:pr-7"
+            >
+              {Object.values(CURRENCIES).map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <i className="fa-solid fa-chevron-down pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[8px] text-emerald-800 sm:right-2.5" aria-hidden="true" />
+          </div>
 
           {user && !admin && (
             <>
@@ -70,10 +75,12 @@ export default function Header({
                 id="header-wallet-btn"
                 type="button"
                 onClick={onOpenWallet}
-                className="px-2.5 sm:px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-display font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition"
+                aria-label={`Open wallet · ${formatMoney(totalBalance, currency)} balance`}
+                className="px-2 sm:px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-display font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition"
               >
                 <i className="fa-solid fa-wallet" />
-                <span id="header-wallet-balance">{formatMoney(totalBalance, currency)}</span>
+                <span id="header-wallet-balance" className="max-w-[4rem] truncate sm:max-w-none">{formatMoney(totalBalance, currency)}</span>
+                <i className="fa-solid fa-plus hidden sm:inline" aria-hidden="true" />
               </button>
 
               <div id="header-player-badge" className="flex items-center gap-1.5">
@@ -118,7 +125,7 @@ export default function Header({
           id="player-nav-bar"
           className="border-t border-emerald-100 bg-gradient-to-r from-emerald-50/90 via-white to-amber-50/90"
         >
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto">
+          <div className="max-w-[88rem] mx-auto px-3 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto lg:justify-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {navItems.map((item) => {
               const isActive = activeView === item.id;
               const locked = item.needsRoom && !activeRoomId;
@@ -126,21 +133,23 @@ export default function Header({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onNavigate(item.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-display font-extrabold whitespace-nowrap flex items-center gap-1.5 transition ${
+                  onClick={() => item.id === 'wallet' ? onOpenWallet() : onNavigate(item.id)}
+                  disabled={locked}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`px-2.5 py-1.5 border rounded-xl text-xs font-display font-extrabold whitespace-nowrap flex items-center gap-2 transition ${
                     isActive
-                      ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-emerald-100/70'
+                      ? 'border-emerald-400 bg-emerald-100 text-emerald-950 shadow-sm'
+                      : 'border-emerald-200/70 bg-white text-slate-700 hover:bg-emerald-50'
                   }`}
                 >
-                  <i className={`fa-solid ${item.icon}`} />
+                  <i className={`fa-solid ${item.icon} ${item.iconColor} rounded-md p-1.5`} aria-hidden="true" />
                   <span>{item.label}</span>
                   {locked && (
                     <span
                       id="nav-live-lock-badge"
                       className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black"
                     >
-                      JOIN
+                      LOCKED
                     </span>
                   )}
                 </button>

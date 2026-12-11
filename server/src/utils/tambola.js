@@ -8,6 +8,17 @@ export const PRIZE_DEFINITIONS = [
   { key: 'FULL_HOUSE', label: 'Full House', share: 0.46, defaultMaxWinners: 3 },
 ];
 
+const SINGLE_WIN_PRIZES = [
+  { key: 'FULL_HOUSE', label: '1st Full House', share: 0.30 },
+  { key: 'SECOND_FULL_HOUSE', label: '2nd Full House', share: 0.16 },
+  { key: 'TOP_LINE', label: 'Top Line', share: 0.10 },
+  { key: 'MIDDLE_LINE', label: 'Middle Line', share: 0.10 },
+  { key: 'BOTTOM_LINE', label: 'Bottom Line', share: 0.10 },
+  { key: 'FOUR_CORNERS', label: 'Four Corners', share: 0.08 },
+  { key: 'EARLY_FIVE', label: 'Early Five', share: 0.09 },
+  { key: 'LUCKY_STAR', label: 'Lucky Star', share: 0.07 },
+];
+
 export const TIER_DEFAULTS = {
   STARTER: { label: 'Starter Pool', defaultPrice: 50, defaultMaxTickets: 600 },
   SILVER: { label: 'Silver Arena', defaultPrice: 100, defaultMaxTickets: 600 },
@@ -134,7 +145,16 @@ export function validatePrizeClaim(grid, calledNumbers, prizeKey) {
     case 'BOTTOM_LINE':
       return rowNumbers(2).every((n) => calledSet.has(n));
     case 'FULL_HOUSE':
+    case 'SECOND_FULL_HOUSE':
       return allNumbers.every((n) => calledSet.has(n));
+    case 'FOUR_CORNERS':
+    case 'LUCKY_STAR': {
+      const top = rowNumbers(0);
+      const bottom = rowNumbers(2);
+      const corners = [top[0], top.at(-1), bottom[0], bottom.at(-1)];
+      if (prizeKey === 'LUCKY_STAR') corners.push(rowNumbers(1)[2]);
+      return corners.every((n) => calledSet.has(n));
+    }
     default:
       return false;
   }
@@ -143,7 +163,19 @@ export function validatePrizeClaim(grid, calledNumbers, prizeKey) {
 /**
  * Build prize breakdown config for a contest room based on pool size.
  */
-export function buildPrizesConfig(ticketPrice, maxTickets) {
+export function buildPrizesConfig(ticketPrice, maxTickets, { singlePrizePerPlayer = false } = {}) {
+  if (singlePrizePerPlayer) {
+    const totalPaise = Math.round(Number(ticketPrice) * Number(maxTickets) * 0.85 * 100);
+    // Reserve one paisa for every prize before splitting the rest by share.
+    const remainingBudget = Math.max(0, totalPaise - SINGLE_WIN_PRIZES.length);
+    let remaining = remainingBudget;
+    return SINGLE_WIN_PRIZES.map(({ key, label, share }, index) => {
+      const portion = index === SINGLE_WIN_PRIZES.length - 1 ? remaining : Math.floor(remainingBudget * share);
+      remaining -= portion;
+      return { key, label, payout_per_winner: (portion + 1) / 100, max_winners: 1 };
+    });
+  }
+
   const totalPool = Math.round(Number(ticketPrice) * Number(maxTickets) * 0.85);
   return PRIZE_DEFINITIONS.map((def) => {
     const totalForCategory = Math.round(totalPool * def.share);

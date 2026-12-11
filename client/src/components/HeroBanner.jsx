@@ -15,7 +15,7 @@ export default function HeroBanner({ megaJackpotText }) {
             Everyone can win Real Cash
           </h1>
           <p className="text-xs text-emerald-100/90 truncate sm:whitespace-normal">
-            Instant UPI &amp; USDT (BEP20) Payouts • Verified Random Draw
+            UPI &amp; USDT (BEP20) Payouts • Verified Random Draw
           </p>
         </div>
       </div>

@@ -2,18 +2,27 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
+import { buildUpiPaymentUri } from '../utils/upiPayments.js';
+
+function formatWait(ms) {
+  const seconds = Math.ceil(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${minutes}m ${seconds % 60}s`;
+}
 
 export default function WalletModal({
-  open,
+  opening,
   onClose,
   currency,
   onUpdateBalances,
   addToast,
 }) {
+  const open = Boolean(opening);
   const [tab, setTab] = useState('deposit');
   const [rail, setRail] = useState('UPI');
-  const [walletData, setWalletData] = useState(null);
-  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [walletSnapshot, setWalletSnapshot] = useState(null);
+  const [qrImage, setQrImage] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Deposit inputs
@@ -24,39 +33,118 @@ export default function WalletModal({
   const [withdrawMethod, setWithdrawMethod] = useState('UPI');
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawDest, setWithdrawDest] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const [usdtQuote, setUsdtQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState('');
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+
+  const currentSnapshot = walletSnapshot?.opening === opening ? walletSnapshot : null;
+  const walletData = currentSnapshot?.data;
+  const upiMerchant = walletData?.active_upi_merchant;
+  const usdtAddr = walletData?.active_usdt_address;
+  const upiUri = upiMerchant
+    ? buildUpiPaymentUri(upiMerchant.upi_or_address, upiMerchant.merchant_name, depositAmount)
+    : null;
+  const qrDataUrl = qrImage?.uri === upiUri ? qrImage.src : '';
+  const hasDepositDestination = rail === 'UPI' ? Boolean(upiMerchant) : Boolean(usdtAddr);
+  const amountInr = Number(withdrawAmount);
+  const upiRules = walletData?.upi_withdrawal;
+  const upiUnlockAt = walletData?.upiUnlockAt;
+  const upiWaitMs = Math.max(0, (upiUnlockAt ?? now) - now);
+  const aboveUpiLimit = upiRules && amountInr > upiRules.limit_inr;
+  const methodError = aboveUpiLimit && {
+    UPI: upiRules.limit_message,
+    BANK: `Choose USDT to withdraw more than ${formatMoney(upiRules.limit_inr, 'INR')}.`,
+  }[withdrawMethod];
+  const quoteAmountIsValid = Number.isFinite(amountInr) && amountInr >= 100
+    && Number(amountInr.toFixed(2)) === amountInr;
+  const needsUsdtQuote = open && tab === 'withdraw' && withdrawMethod === 'USDT_BEP20'
+    && quoteAmountIsValid;
+  const activeQuote = needsUsdtQuote && usdtQuote?.amount_inr === amountInr ? usdtQuote : null;
+  const upiLocked = withdrawMethod === 'UPI' && upiWaitMs > 0;
+  const payoutReady = withdrawMethod === 'USDT_BEP20' ? Boolean(activeQuote) : Boolean(upiRules) && !upiLocked;
+  const canSubmitWithdrawal = payoutReady && !submitting && !methodError;
 
   async function refreshWallet() {
     try {
       const res = await api.wallet.get();
-      setWalletData(res);
+      const receivedAt = Date.now();
+      setNow(receivedAt);
+      setWalletSnapshot({
+        opening,
+        data: { ...res, upiUnlockAt: receivedAt + (res.upi_withdrawal?.remaining_ms ?? 0) },
+      });
       onUpdateBalances(res.balances);
     } catch (err) {
+      setWalletSnapshot((current) => current?.opening === opening && current?.data
+        ? current
+        : { opening, error: err.message });
       addToast(err.message, 'error');
     }
   }
 
   useEffect(() => {
-    if (open) {
-      refreshWallet();
+    if (!opening) return;
+    if (opening.tab) setTab(opening.tab);
+    if (opening.rail) {
+      setRail(opening.rail);
+      setWithdrawMethod(opening.rail);
     }
-  }, [open]);
+    refreshWallet();
+  }, [opening]);
 
   useEffect(() => {
-    const merchant = walletData?.active_upi_merchant;
-    if (!merchant?.upi_or_address) return;
-    const amtParam = Number(depositAmount) > 0 ? `&am=${Number(depositAmount)}` : '';
-    const upiUri = `upi://pay?pa=${encodeURIComponent(merchant.upi_or_address)}&pn=${encodeURIComponent(merchant.merchant_name || 'TambolaWinPro')}${amtParam}&cu=INR`;
+    if (!open || tab !== 'withdraw' || !upiUnlockAt) return;
+
+    setNow(Date.now());
+    if (upiUnlockAt <= Date.now()) return;
+
+    const timer = window.setInterval(() => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= upiUnlockAt) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, tab, upiUnlockAt]);
+
+  useEffect(() => {
+    setUsdtQuote(null);
+    setQuoteError('');
+    if (!needsUsdtQuote) return;
+
+    let cancelled = false;
+    let timer;
+    async function loadQuote() {
+      setUsdtQuote(null);
+      try {
+        const { quote } = await api.wallet.quoteUsdtWithdrawal(amountInr);
+        if (cancelled) return;
+        setUsdtQuote(quote);
+        timer = window.setTimeout(loadQuote, (quote.expires_in_seconds - 5) * 1000);
+      } catch (err) {
+        if (!cancelled) setQuoteError(err.message);
+      }
+    }
+    timer = window.setTimeout(loadQuote, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [amountInr, needsUsdtQuote, quoteAttempt]);
+
+  useEffect(() => {
+    if (!open || !upiUri) return;
+    let active = true;
     QRCode.toDataURL(upiUri, { width: 180, margin: 1 })
-      .then(setQrDataUrl)
-      .catch(() => setQrDataUrl(''));
-  }, [walletData, depositAmount]);
+      .then((src) => { if (active) setQrImage({ uri: upiUri, src }); })
+      .catch(() => { if (active) setQrImage(null); });
+    return () => { active = false; };
+  }, [open, upiUri]);
 
   if (!open) return null;
 
   const depositBal = walletData?.balances?.deposit_balance ?? 0;
   const winningBal = walletData?.balances?.winning_balance ?? 0;
-  const upiMerchant = walletData?.active_upi_merchant;
-  const usdtAddr = walletData?.active_usdt_address;
 
   async function handleDepositSubmit(e) {
     e.preventDefault();
@@ -79,12 +167,14 @@ export default function WalletModal({
 
   async function handleWithdrawSubmit(e) {
     e.preventDefault();
+    if (!canSubmitWithdrawal) return;
     setSubmitting(true);
     try {
       const res = await api.wallet.withdraw({
         rail: withdrawMethod,
-        amount: Number(withdrawAmount),
+        amount: amountInr,
         destination: withdrawDest,
+        quote_token: activeQuote?.token,
       });
       onUpdateBalances(res.balances);
       addToast(res.message, 'success');
@@ -93,6 +183,12 @@ export default function WalletModal({
       await refreshWallet();
     } catch (err) {
       addToast(err.message, 'error');
+      if (withdrawMethod === 'USDT_BEP20' && err.status === 409) {
+        setQuoteAttempt((attempt) => attempt + 1);
+        await refreshWallet();
+      } else if (err.data?.upi_eligibility) {
+        await refreshWallet();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -203,7 +299,20 @@ export default function WalletModal({
               </button>
             </div>
 
-            {rail === 'UPI' ? (
+            {!walletData ? (
+              <div role="status" className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                {currentSnapshot?.error ? 'Unable to load deposit details.' : 'Loading deposit details…'}
+                {currentSnapshot?.error && (
+                  <button type="button" onClick={refreshWallet} className="ml-2 font-bold underline">
+                    Retry
+                  </button>
+                )}
+              </div>
+            ) : !hasDepositDestination ? (
+              <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {rail === 'UPI' ? 'UPI' : 'USDT (BEP20)'} deposits are temporarily unavailable.
+              </p>
+            ) : rail === 'UPI' ? (
               <div
                 id="deposit-rail-upi-box"
                 className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-center space-y-2"
@@ -212,7 +321,7 @@ export default function WalletModal({
                   id="active-merchant-provider-display"
                   className="text-[11px] font-extrabold text-emerald-800 uppercase"
                 >
-                  {upiMerchant?.provider || 'Paytm Primary Merchant'}
+                  {upiMerchant.provider}
                 </span>
                 {qrDataUrl && (
                   <div className="w-36 h-36 mx-auto bg-white p-1.5 rounded-xl border border-emerald-200">
@@ -228,7 +337,7 @@ export default function WalletModal({
                   id="active-merchant-upi-display"
                   className="font-mono font-black text-sm text-emerald-900 block"
                 >
-                  {upiMerchant?.upi_or_address || 'tambolawin@paytm'}
+                  {upiMerchant.upi_or_address}
                 </span>
               </div>
             ) : (
@@ -248,7 +357,7 @@ export default function WalletModal({
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(usdtAddr || '');
+                    navigator.clipboard?.writeText(usdtAddr);
                     addToast('USDT (BEP20) receiving address copied!', 'success');
                   }}
                   className="px-3 py-1 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-950 font-display font-extrabold text-[11px] transition"
@@ -301,30 +410,33 @@ export default function WalletModal({
         ) : (
           <form id="wallet-withdraw-pane" onSubmit={handleWithdrawSubmit} className="space-y-3">
             <div>
-              <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+              <label htmlFor="withdraw-method-input" className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
                 Payout Method
               </label>
               <select
                 id="withdraw-method-input"
                 value={withdrawMethod}
                 onChange={(e) => setWithdrawMethod(e.target.value)}
+                disabled={submitting}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold"
               >
-                <option value="UPI">Instant UPI Transfer</option>
+                <option value="UPI">UPI Transfer</option>
                 <option value="USDT_BEP20">USDT (BEP20 Wallet)</option>
-                <option value="BANK">IMPS / Bank Account</option>
+                <option value="BANK" disabled={Boolean(aboveUpiLimit)}>IMPS / Bank Account</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
-                Withdraw Amount (INR Base, min ₹100) *
+              <label htmlFor="withdraw-amount-input" className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                Withdrawal amount (INR, min ₹100)
               </label>
               <input
                 id="withdraw-amount-input"
                 type="number"
                 min={100}
+                step="0.01"
                 required
+                disabled={submitting}
                 value={withdrawAmount}
                 onChange={(e) => setWithdrawAmount(e.target.value)}
                 placeholder="Enter amount from Winning Balance"
@@ -332,14 +444,71 @@ export default function WalletModal({
               />
             </div>
 
+            {methodError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                {methodError}
+              </div>
+            )}
+
+            {withdrawMethod === 'UPI' && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <p role="status" className="font-bold">
+                  {!upiRules
+                    ? 'Checking UPI eligibility…'
+                    : upiWaitMs > 0
+                      ? 'UPI withdrawals unlock 24 hours after account creation.'
+                      : 'Your account is eligible for UPI withdrawals.'}
+                </p>
+                {upiWaitMs > 0 && <p>Time remaining <strong>{formatWait(upiWaitMs)}</strong></p>}
+                {upiRules && <p>Maximum per request {formatMoney(upiRules.limit_inr, 'INR')}</p>}
+              </div>
+            )}
+
+            {withdrawMethod === 'USDT_BEP20' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-950">
+                {activeQuote ? (
+                  <dl aria-label="USDT withdrawal quote" className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+                    <dt>Withdrawal amount</dt>
+                    <dd className="text-right font-semibold">{formatMoney(activeQuote.amount_inr, 'INR', 2)}</dd>
+                    <dt>Current conversion rate</dt>
+                    <dd className="text-right font-semibold">
+                      1 USDT = ₹{activeQuote.inr_per_usdt.toLocaleString('en-IN', { maximumFractionDigits: 10 })}
+                    </dd>
+                    <dt>Equivalent before fees</dt>
+                    <dd className="text-right">{activeQuote.gross_usdt} USDT</dd>
+                    <dt>Transaction fee</dt>
+                    <dd className="text-right">{activeQuote.fee_usdt} USDT</dd>
+                    <dt className="mt-1 border-t border-emerald-200 pt-1 font-bold">You receive</dt>
+                    <dd className="mt-1 border-t border-emerald-200 pt-1 text-right font-bold">{activeQuote.net_usdt} USDT</dd>
+                  </dl>
+                ) : needsUsdtQuote ? (
+                  <div role="status">
+                    {quoteError || 'Getting the current USDT quote…'}
+                    {quoteError && (
+                      <button
+                        type="button"
+                        onClick={() => setQuoteAttempt((attempt) => attempt + 1)}
+                        className="ml-2 font-bold underline"
+                      >
+                        Retry quote
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <p>Enter an INR withdrawal amount to get a USDT quote.</p>
+                )}
+              </div>
+            )}
+
             <div>
-              <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+              <label htmlFor="withdraw-dest-input" className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
                 Destination UPI / Wallet / Account *
               </label>
               <input
                 id="withdraw-dest-input"
                 type="text"
                 required
+                disabled={submitting}
                 value={withdrawDest}
                 onChange={(e) => setWithdrawDest(e.target.value)}
                 placeholder="e.g. winner@upi or 0x..."
@@ -349,10 +518,10 @@ export default function WalletModal({
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={!canSubmitWithdrawal}
               className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-display font-extrabold text-xs shadow-md disabled:opacity-60"
             >
-              {submitting ? 'Processing...' : 'Request 24h Guaranteed Payout'}
+              {submitting ? 'Processing...' : 'Request Withdrawal'}
             </button>
           </form>
         )}
@@ -381,8 +550,11 @@ export default function WalletModal({
                   </div>
                   <div className="text-right shrink-0">
                     <div className="font-display font-black text-slate-900">
-                      {formatMoney(txn.amount, currency)}
+                      {txn.usdt_quote
+                        ? formatMoney(txn.amount, 'INR', 2)
+                        : formatMoney(txn.amount, currency)}
                     </div>
+                    {txn.usdt_quote && <div className="text-[10px]">{txn.usdt_quote.net_usdt} USDT</div>}
                     <div
                       className={`text-[9px] font-black uppercase ${
                         txn.status === 'APPROVED' || txn.status === 'COMPLETED'

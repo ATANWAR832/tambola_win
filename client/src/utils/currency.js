@@ -19,3 +19,8 @@ export function formatMoney(inrAmount, currencyCode = 'INR', forceDecimals = nul
   });
   return `${cfg.symbol}${formatted}`;
 }
+
+export function formatPrizeMoney(inrAmount, currencyCode = 'INR') {
+  const hasPaise = currencyCode === 'INR' && Number(inrAmount) % 1 !== 0;
+  return formatMoney(inrAmount, currencyCode, hasPaise ? 2 : null);
+}

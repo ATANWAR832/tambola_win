@@ -85,6 +85,8 @@ export const api = {
     get: () => request('/api/wallet', { token: getPlayerToken() }),
     deposit: (payload) =>
       request('/api/wallet/deposit', { method: 'POST', body: payload, token: getPlayerToken() }),
+    quoteUsdtWithdrawal: (amount) =>
+      request('/api/wallet/withdraw/quote', { method: 'POST', body: { amount }, token: getPlayerToken() }),
     withdraw: (payload) =>
       request('/api/wallet/withdraw', { method: 'POST', body: payload, token: getPlayerToken() }),
   },
@@ -97,8 +99,20 @@ export const api = {
     login: (payload) => request('/api/admin/login', { method: 'POST', body: payload }),
     overview: () => request('/api/admin/overview', { token: getAdminToken() }),
     getRooms: () => request('/api/admin/rooms', { token: getAdminToken() }),
+    setRoomAutomation: (enabled) =>
+      request('/api/admin/rooms/automation', {
+        method: 'PUT',
+        body: { enabled },
+        token: getAdminToken(),
+      }),
     createRoom: (payload) =>
       request('/api/admin/rooms', { method: 'POST', body: payload, token: getAdminToken() }),
+    updateRoom: (roomId, payload) =>
+      request(`/api/admin/rooms/${roomId}`, {
+        method: 'PATCH',
+        body: payload,
+        token: getAdminToken(),
+      }),
     roomAction: (roomId, action) =>
       request(`/api/admin/rooms/${roomId}/action`, {
         method: 'POST',
@@ -123,6 +137,18 @@ export const api = {
     getFinance: () => request('/api/admin/finance', { token: getAdminToken() }),
     createMerchant: (payload) =>
       request('/api/admin/merchants', { method: 'POST', body: payload, token: getAdminToken() }),
+    updateMerchant: (merchantId, payload) =>
+      request(`/api/admin/merchants/${merchantId}`, {
+        method: 'PATCH',
+        body: payload,
+        token: getAdminToken(),
+      }),
+    selectMerchant: (merchantId) =>
+      request('/api/admin/merchants/selection', {
+        method: 'POST',
+        body: { merchant_id: merchantId },
+        token: getAdminToken(),
+      }),
     toggleMerchant: (merchantId) =>
       request(`/api/admin/merchants/${merchantId}/toggle`, {
         method: 'PATCH',

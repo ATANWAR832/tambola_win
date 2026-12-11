@@ -129,14 +129,14 @@ export async function seedDatabase() {
     ];
 
     for (const r of roomsToSeed) {
-      const prizes = buildPrizesConfig(r.ticket_price, r.max_tickets);
+      const prizes = buildPrizesConfig(r.ticket_price, r.max_tickets, { singlePrizePerPlayer: true });
       const poolTotal = prizes.reduce((acc, p) => acc + p.payout_per_winner * p.max_winners, 0);
       const inserted = await pool.query(
         `INSERT INTO contest_rooms (
           room_code, title, tier, ticket_price, max_tickets, tickets_sold,
           prize_pool, status, starts_at, draw_interval_sec, auto_draw,
-          called_numbers, current_ball, prizes_config
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11::jsonb, $12, $13::jsonb)
+          called_numbers, current_ball, prizes_config, single_prize_per_player
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11::jsonb, $12, $13::jsonb, TRUE)
         RETURNING id`,
         [
           r.room_code,

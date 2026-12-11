@@ -25,7 +25,7 @@ export default function FloatingSupport({ settings }) {
         <form
           id="telegram-ai-popup"
           onSubmit={handleSendTelegram}
-          className="w-80 bg-white border border-sky-200 rounded-3xl shadow-2xl p-4 space-y-2.5"
+          className="w-80 max-w-[calc(100vw-2rem)] bg-white border border-sky-200 rounded-3xl shadow-2xl p-4 space-y-2.5"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-display font-extrabold text-slate-900">
@@ -65,10 +65,11 @@ export default function FloatingSupport({ settings }) {
             href={`https://wa.me/${waNumber}?text=Hello%20Tambola%20Win%20Pro%20Support!`}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3.5 py-2.5 rounded-full bg-gradient-to-r from-emerald-500 to-green-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center gap-1.5 hover:brightness-105 transition"
+            aria-label="WhatsApp support"
+            className="w-10 h-10 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2.5 rounded-full bg-gradient-to-r from-emerald-500 to-green-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center justify-center gap-1.5 hover:brightness-105 transition"
           >
             <i className="fa-brands fa-whatsapp text-base" />
-            <span>WhatsApp</span>
+            <span className="hidden sm:inline">WhatsApp</span>
           </a>
         )}
 
@@ -77,10 +78,12 @@ export default function FloatingSupport({ settings }) {
             id="floating-telegram-btn"
             type="button"
             onClick={() => setTelegramOpen((prev) => !prev)}
-            className="px-3.5 py-2.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center gap-1.5 hover:brightness-105 transition"
+            aria-label="Telegram support"
+            aria-expanded={telegramOpen}
+            className="w-10 h-10 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center justify-center gap-1.5 hover:brightness-105 transition"
           >
             <i className="fa-brands fa-telegram text-base" />
-            <span id="floating-telegram-label">@{tgHandle}</span>
+            <span id="floating-telegram-label" className="hidden sm:inline">@{tgHandle}</span>
           </button>
         )}
       </div>

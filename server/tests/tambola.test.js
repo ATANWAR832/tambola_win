@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPrizesConfig,
   generateTambolaTicket,
   isValidTambolaGrid,
   pickNextBall,
@@ -45,6 +46,23 @@ describe('Tambola Ticket Generator & Claim Validator', () => {
       called.push(next);
     }
     assert.equal(pickNextBall(called), null);
+  });
+
+  it('validates corners, Lucky Star, and the two Full Houses in single-win pools', () => {
+    const grid = generateTambolaTicket();
+    const [top, middle, bottom] = grid.map((row) => row.filter((number) => number !== null));
+    const corners = [top[0], top.at(-1), bottom[0], bottom.at(-1)];
+    assert.equal(validatePrizeClaim(grid, corners.slice(0, 3), 'FOUR_CORNERS'), false);
+    assert.equal(validatePrizeClaim(grid, corners, 'FOUR_CORNERS'), true);
+    assert.equal(validatePrizeClaim(grid, corners, 'LUCKY_STAR'), false);
+    assert.equal(validatePrizeClaim(grid, [...corners, middle[2]], 'LUCKY_STAR'), true);
+    assert.equal(validatePrizeClaim(grid, [...top, ...middle, ...bottom], 'SECOND_FULL_HOUSE'), true);
+
+    const prizes = buildPrizesConfig(100, 600, { singlePrizePerPlayer: true });
+    assert.equal(prizes.length, 8);
+    assert.ok(prizes.every((prize) => prize.max_winners === 1));
+    assert.equal(prizes.reduce((sum, prize) => sum + Math.round(prize.payout_per_winner * 100), 0), 5_100_000);
+    assert.equal(buildPrizesConfig(100, 600).length, 5);
   });
 });
 

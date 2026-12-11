@@ -21,6 +21,7 @@ function formatRoomSummary(row) {
     starts_at: row.starts_at,
     draw_interval_sec: row.draw_interval_sec,
     auto_draw: row.auto_draw,
+    single_prize_per_player: row.single_prize_per_player,
     called_numbers: Array.isArray(row.called_numbers) ? row.called_numbers : [],
     current_ball: row.current_ball,
     prizes_config: Array.isArray(row.prizes_config) ? row.prizes_config : [],
@@ -99,13 +100,13 @@ router.get('/:id', requirePlayerAuth, async (req, res) => {
       ),
       pool.query(
         `SELECT pc.id, pc.prize_key, pc.prize_label, pc.payout_amount, pc.claimed_at, pc.ticket_id,
-                u.full_name AS winner_name, t.ticket_code
+                u.full_name AS winner_name, t.ticket_code, (pc.user_id = $2) AS is_mine
          FROM prize_claims pc
          JOIN users u ON u.id = pc.user_id
          JOIN tickets t ON t.id = pc.ticket_id
          WHERE pc.room_id = $1
          ORDER BY pc.claimed_at DESC`,
-        [roomId]
+        [roomId, req.user.id]
       ),
     ]);
 
@@ -416,16 +417,27 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
         throw err;
       }
 
-      const existingClaimsForKey = await client.query(
-        'SELECT id, ticket_id FROM prize_claims WHERE room_id = $1 AND prize_key = $2',
-        [roomId, prizeKey]
+      const { rows: previousClaims } = await client.query(
+        'SELECT ticket_id, user_id, prize_key FROM prize_claims WHERE room_id = $1',
+        [roomId]
       );
-      if (existingClaimsForKey.rows.some((c) => c.ticket_id === ticketId)) {
+      if (room.single_prize_per_player && previousClaims.some((claim) => claim.user_id === req.user.id)) {
+        const err = new Error('You already won a prize in this room. Each player can claim one prize.');
+        err.status = 409;
+        throw err;
+      }
+      if (prizeKey === 'SECOND_FULL_HOUSE' && !previousClaims.some((claim) => claim.prize_key === 'FULL_HOUSE')) {
+        const err = new Error('The 1st Full House must be claimed first.');
+        err.status = 409;
+        throw err;
+      }
+      const existingClaimsForKey = previousClaims.filter((claim) => claim.prize_key === prizeKey);
+      if (existingClaimsForKey.some((claim) => claim.ticket_id === ticketId)) {
         const err = new Error(`${prizeCfg.label} has already been claimed on this ticket.`);
         err.status = 409;
         throw err;
       }
-      if (existingClaimsForKey.rows.length >= Number(prizeCfg.max_winners)) {
+      if (existingClaimsForKey.length >= Number(prizeCfg.max_winners)) {
         const err = new Error(`All ${prizeCfg.max_winners} winner slots for ${prizeCfg.label} are already claimed.`);
         err.status = 409;
         throw err;
