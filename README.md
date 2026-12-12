@@ -66,7 +66,9 @@ New players finish their profile after choosing a Google account. Existing playe
 - Ticket sales close when the draw starts. The server allocates 30% of paid sales to merchant commission and 70% to the eight prizes, then locks prize amounts for the draw. Amounts are rounded in paise, with leftover paise assigned by largest fractional share in pattern order.
 - The first valid claim processed under the room's database lock wins. Each pattern and each player can receive one prize per room. Claims close 60 seconds after the final ball or as soon as all funded prizes are claimed.
 - Admins can cancel a room before any prize is paid. The system reverses its commission and restores each purchase to its original deposit and winning balances. After the claim window, unclaimed amounts are reported separately and remain unallocated to winners or commission.
-- **Admin → Contest Finance** shows the ticket ledger, internal merchant commission, wallet payouts, refunds, and room totals. Commission is accrued in the ledger. The app has no external merchant settlement integration.
+- **Admin → Contest Finance** is a read-only report. Select all time, a day, month, year, or a custom date and time range. All filters use IST (UTC+05:30) and include the final selected minute.
+- The cards and room table include the full amounts for rooms scheduled to start in the selected period. Transaction history uses each purchase, refund, or payout's recorded time, so a transaction can appear in a different period from its room.
+- Commission is accrued in the ledger. The app has no external merchant settlement integration. Gateway management and payment approvals remain under **Payment Gateways & Payouts**.
 - Legacy rooms retain their recorded prize terms and payout history. Sales remain closed for these rooms. For verified purchases without a recorded wallet split, the full refund goes to the deposit balance. If purchases do not match the tickets held by each player, the refund transaction rolls back for review.
 
 ## Seeded Local Development Accounts

@@ -484,6 +484,44 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal((await apiJson(`/api/admin/rooms/${roomId}`, { method: 'DELETE', token: adminToken })).status, 409);
   });
 
+  it('keeps contest finance read-only and filters before paging across IST midnight', async (t) => {
+    const auth = { token: adminToken };
+    const from = '2001-02-28T18:30:00.000Z';
+    const to = '2001-03-01T18:30:00.000Z';
+    const range = '?' + new URLSearchParams({ from, to });
+    const rooms = '/api/admin/contest-finance';
+    const history = '/api/admin/room-transactions';
+    for (const path of [rooms, history]) {
+      assert.equal((await apiJson(path, { token: playerToken })).status, 403);
+      assert.equal((await apiJson(path + '?from=' + from, auth)).status, 400);
+      assert.equal((await apiJson(path + '?from=' + to + '&to=' + from, auth)).status, 400);
+      assert.equal((await apiJson(path + '?from=2001-02-29T00:00:00.000Z&to=' + to, auth)).status, 400);
+      for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {
+        assert.equal((await apiJson(path, { ...auth, method, body: { amount: 1 } })).status, 405);
+      }
+    }
+    const allRooms = await apiJson(rooms, auth);
+    assert.ok(allRooms.data.rooms.some((room) => room.id === createdRoomId));
+    assert.deepEqual((await apiJson(rooms + range, auth)).data.rooms, []);
+    const reference = randomUUID();
+    t.after(() => pool.query('DELETE FROM wallet_transactions WHERE user_id = $1 AND reference_code = $2', [createdUserId, reference]));
+    await pool.query(
+      `INSERT INTO wallet_transactions (user_id, txn_type, amount, status, reference_code, created_at)
+       SELECT $1, 'TICKET_BUY', 10, 'COMPLETED', $2,
+              CASE WHEN n = 0 THEN $3::timestamptz - INTERVAL '1 millisecond'
+                   WHEN n = 52 THEN $4::timestamptz
+                   WHEN n = 51 THEN $4::timestamptz - INTERVAL '1 millisecond'
+                   ELSE $3::timestamptz END
+       FROM generate_series(0, 52) n`, [createdUserId, reference, from, to]
+    );
+    const first = (await apiJson(history + range, auth)).data;
+    assert.equal(first.transactions.length, 50);
+    assert.equal(first.transactions[0].created_at, '2001-03-01T18:29:59.999Z');
+    const last = (await apiJson(history + range + '&before=' + first.next_before, auth)).data;
+    assert.deepEqual(last.transactions.map((entry) => entry.created_at), [from]);
+    assert.equal(last.next_before, null);
+  });
+
   it('enforces UPI eligibility and saves the confirmed USDT payout', async (t) => {
     const feeBefore = process.env.USDT_WITHDRAWAL_FEE;
     t.after(() => {

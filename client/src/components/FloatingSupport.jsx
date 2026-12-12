@@ -20,7 +20,7 @@ export default function FloatingSupport({ settings }) {
   }
 
   return (
-    <div className="fixed bottom-14 sm:bottom-16 right-4 z-40 flex flex-col items-end gap-2">
+    <div id="floating-support" className="fixed bottom-14 sm:bottom-16 right-4 z-40 flex flex-col items-end gap-2">
       {telegramOpen && (
         <form
           id="telegram-ai-popup"

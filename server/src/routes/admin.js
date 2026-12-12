@@ -483,7 +483,40 @@ router.get('/finance', async (_req, res) => {
   }
 });
 
-router.get('/room-transactions', async (req, res) => {
+// Both reports take the same half-open UTC interval. The UI selects periods in IST.
+function financePeriod(req, res, next) {
+  const { from, to } = req.query;
+  if (from === undefined && to === undefined) {
+    res.locals.period = [null, null];
+    return next();
+  }
+  const valid = (value) => typeof value === 'string' && /^[1-9]\d{3}-/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+  if (!valid(from) || !valid(to) || from >= to) {
+    return res.status(400).json({ error: 'Invalid report period.' });
+  }
+  res.locals.period = [from, to];
+  return next();
+}
+
+router.get('/contest-finance', financePeriod, async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT r.id, r.title, r.room_code, r.status, r.starts_at, r.total_collection,
+              r.merchant_commission, r.prize_pool, r.refunded_amount,
+              COALESCE((SELECT SUM(payout_amount) FROM prize_claims WHERE room_id = r.id), 0) AS prizes_paid
+       FROM contest_rooms r WHERE r.dynamic_prizes
+         AND ($1::timestamptz IS NULL OR (r.starts_at >= $1 AND r.starts_at < $2::timestamptz))
+       ORDER BY r.starts_at DESC, r.id DESC`, res.locals.period
+    );
+    return res.json({ rooms: rows });
+  } catch (err) {
+    console.error('Contest finance error:', err);
+    return res.status(500).json({ error: 'Failed to load contest finance.' });
+  }
+});
+
+router.get('/room-transactions', financePeriod, async (req, res) => {
   const before = req.query.before === undefined ? null : Number(req.query.before);
   if (before !== null && (!Number.isInteger(before) || before <= 0 || before > 2_147_483_647)) {
     return res.status(400).json({ error: 'Invalid transaction cursor.' });
@@ -497,13 +530,18 @@ router.get('/room-transactions', async (req, res) => {
        LEFT JOIN contest_rooms r ON r.id = wt.room_id
        WHERE wt.txn_type IN ('TICKET_BUY', 'TICKET_REFUND', 'PRIZE_WIN')
          AND ($1::integer IS NULL OR wt.id < $1)
-       ORDER BY wt.id DESC LIMIT 51`, [before]
+         AND ($2::timestamptz IS NULL OR (wt.created_at >= $2 AND wt.created_at < $3::timestamptz))
+       ORDER BY wt.id DESC LIMIT 51`, [before, ...res.locals.period]
     );
     return res.json({ transactions: rows.slice(0, 50), next_before: rows.length > 50 ? rows[49].id : null });
   } catch (err) {
     console.error('Room transaction history error:', err);
     return res.status(500).json({ error: 'Failed to load room transactions.' });
   }
+});
+
+router.all(['/contest-finance', '/room-transactions'], (_req, res) => {
+  return res.set('Allow', 'GET, HEAD').status(405).json({ error: 'Contest finance is read-only.' });
 });
 
 /**

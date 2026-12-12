@@ -18,6 +18,12 @@ body {
   font-family: 'Outfit', sans-serif;
 }
 
+/* Keep support links below the report so they never cover transaction amounts. */
+main:has(#admin-tab-contest-finance) ~ #floating-support {
+  position: static;
+  margin: 0 1rem 1rem;
+}
+
 .glass-card {
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);

@@ -91,7 +91,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
 
   const automaticRoomsEnabled = roomAutomation?.enabled === true;
   useEffect(() => {
-    if (!['rooms', 'contest-finance'].includes(activeTab)) return;
+    if (activeTab !== 'rooms') return;
 
     let active = true;
     let timer;
@@ -356,18 +356,18 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             Tambola Win Pro Operations
           </h1>
         </div>
-        <button
+        {activeTab !== 'contest-finance' && <button
           type="button"
           onClick={loadAll}
           className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-display font-extrabold text-slate-800 shadow-sm flex items-center gap-1.5"
         >
           <i className="fa-solid fa-rotate" />
           <span>Refresh Live Data</span>
-        </button>
+        </button>}
       </div>
 
       {/* Overview KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      {activeTab !== 'contest-finance' && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {[
           { label: 'Total Players', value: stats.total_users ?? 0 },
           { label: 'Live Rooms', value: stats.live_rooms ?? 0 },
@@ -382,7 +382,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             <div className="font-display font-black text-xl text-slate-900 mt-1">{card.value}</div>
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* Tab Navigation */}
       <div className="flex flex-wrap gap-2">
@@ -404,7 +404,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       </div>
 
       {/* ROOMS TAB */}
-      {activeTab === 'contest-finance' && <ContestFinance stats={stats} rooms={rooms} currency={currency} />}
+      {activeTab === 'contest-finance' && <ContestFinance currency={currency} />}
       {activeTab === 'rooms' && (
         <div id="admin-tab-rooms" className="space-y-5">
           {roomAutomation && (

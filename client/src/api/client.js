@@ -140,7 +140,13 @@ export const api = {
         token: getAdminToken(),
       }),
     getFinance: () => request('/api/admin/finance', { token: getAdminToken() }),
-    getRoomTransactions: (before) => request(`/api/admin/room-transactions${before ? `?before=${before}` : ''}`, { token: getAdminToken() }),
+    getContestFinance: (query) =>
+      request(`/api/admin/contest-finance${query ? '?' + query : ''}`, { token: getAdminToken() }),
+    getRoomTransactions: (query, before) => {
+      const params = new URLSearchParams(query);
+      if (before) params.set('before', before);
+      return request(`/api/admin/room-transactions${params.size ? '?' + params : ''}`, { token: getAdminToken() });
+    },
     createMerchant: (payload) =>
       request('/api/admin/merchants', { method: 'POST', body: payload, token: getAdminToken() }),
     updateMerchant: (merchantId, payload) =>
