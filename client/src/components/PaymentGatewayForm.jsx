@@ -12,6 +12,7 @@ const PROVIDERS = [
 ];
 const INPUT_STYLE = 'w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold';
 const LABEL_STYLE = 'block text-[11px] font-extrabold text-amber-900';
+const QR_PICKER_STYLE = 'inline-flex cursor-pointer rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-60';
 
 export default function PaymentGatewayForm({ merchant, onSave, onCancel }) {
   const [provider, setProvider] = useState(merchant?.provider || PROVIDERS[0][0]);
@@ -120,15 +121,17 @@ export default function PaymentGatewayForm({ merchant, onSave, onCancel }) {
           </label>
           {!usdt && (
             <div className="sm:col-span-2">
-              <label htmlFor="merchant-qr-import" className={LABEL_STYLE}>Import UPI QR</label>
-              <input
-                id="merchant-qr-import"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleQrImport}
-                className="mt-1 max-w-full text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-100 file:px-3 file:py-1.5 file:font-bold file:text-amber-900"
-              />
-              <p className="mt-1 text-[11px] text-slate-600">Import the UPI ID and merchant name from a payment QR image.</p>
+              <div role="group" aria-label="Import UPI QR" className="flex flex-wrap gap-2">
+                <div>
+                  <input id="merchant-qr-import" type="file" accept="image/*" onChange={handleQrImport} className="peer sr-only" />
+                  <label htmlFor="merchant-qr-import" className={QR_PICKER_STYLE}>Upload UPI QR</label>
+                </div>
+                <div>
+                  <input id="merchant-qr-camera" type="file" accept="image/*" capture="environment" onChange={handleQrImport} className="peer sr-only" />
+                  <label htmlFor="merchant-qr-camera" className={QR_PICKER_STYLE}>Take QR photo</label>
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600">Scan a payment QR to fill in the UPI ID and merchant name.</p>
             </div>
           )}
         </div>

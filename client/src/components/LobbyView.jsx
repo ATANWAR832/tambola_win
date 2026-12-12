@@ -38,7 +38,6 @@ export default function LobbyView({
   onOpenWallet,
   addToast,
 }) {
-  const [showPromo, setShowPromo] = useState(true);
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterPrice, setFilterPrice] = useState(null);
   const [buyQtyByRoom, setBuyQtyByRoom] = useState({});
@@ -79,46 +78,6 @@ export default function LobbyView({
 
   return (
     <section id="view-player-lobby" className="space-y-6">
-      {showPromo && (
-        <aside
-          id="usdt-promo-popup"
-          aria-labelledby="usdt-promo-heading"
-          className="rounded-[1.65rem] border border-amber-200 bg-gradient-to-r from-amber-50 via-white to-emerald-50 p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-sm"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-amber-300 text-amber-950 flex items-center justify-center text-2xl font-display font-black shrink-0" aria-hidden="true">
-              ₮
-            </div>
-            <div>
-              <h2 id="usdt-promo-heading" className="font-display font-black text-lg sm:text-xl leading-tight text-emerald-950">
-                Deposit or withdraw with USDT (BEP20)
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                View your deposit address or get a live USDT withdrawal quote in the wallet.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenWallet('deposit', 'USDT_BEP20')}
-              className="px-4 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-display font-extrabold text-sm transition"
-            >
-              Open USDT Wallet
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPromo(false)}
-              className="w-9 h-9 rounded-xl bg-white border border-amber-200 hover:bg-amber-50 text-amber-950 text-sm font-bold flex items-center justify-center"
-              aria-label="Dismiss USDT banner"
-            >
-              ✕
-            </button>
-          </div>
-        </aside>
-      )}
-
       <div className="rounded-[1.8rem] border-l-4 border-amber-300 bg-gradient-to-br from-[#063b35] via-[#10534d] to-[#174c45] px-5 py-7 sm:px-8 sm:py-9 text-white shadow-lg shadow-emerald-950/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
         <div className="space-y-2 max-w-3xl">
           <p className="text-xs font-extrabold uppercase tracking-widest text-amber-200">90-ball Tambola</p>
@@ -243,7 +202,7 @@ export default function LobbyView({
                         Ticket Price
                       </div>
                       <div className="font-display font-black text-base text-amber-900">
-                        {formatMoney(room.ticket_price, currency)}
+                        {formatPrizeMoney(room.ticket_price, currency)}
                       </div>
                     </div>
                   </div>
@@ -294,7 +253,7 @@ export default function LobbyView({
                 )}
 
                 <div className="flex items-center gap-2">
-                  {room.status !== 'COMPLETED' && (
+                  {room.sales_open && (!room.dynamic_prizes || new Date(room.starts_at).getTime() > nowMs) && (
                     <>
                       <select
                         aria-label="Ticket Quantity"
@@ -319,7 +278,7 @@ export default function LobbyView({
                       >
                         {buyingRoomId === room.id
                           ? 'Buying...'
-                          : `Buy (${formatMoney(totalCost, currency)})`}
+                          : `Buy (${formatPrizeMoney(totalCost, currency)})`}
                       </button>
                     </>
                   )}

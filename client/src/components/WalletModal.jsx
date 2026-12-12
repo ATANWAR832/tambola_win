@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
@@ -19,6 +19,7 @@ export default function WalletModal({
   addToast,
 }) {
   const open = Boolean(opening);
+  const dialogRef = useRef(null);
   const [tab, setTab] = useState('deposit');
   const [rail, setRail] = useState('UPI');
   const [walletSnapshot, setWalletSnapshot] = useState(null);
@@ -92,6 +93,13 @@ export default function WalletModal({
     }
     refreshWallet();
   }, [opening]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
 
   useEffect(() => {
     if (!open || tab !== 'withdraw' || !upiUnlockAt) return;
@@ -195,9 +203,18 @@ export default function WalletModal({
   }
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       id="wallet-modal"
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-3"
+      aria-labelledby="wallet-modal-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="m-auto w-[calc(100%_-_1.5rem)] max-w-md overflow-visible rounded-3xl bg-transparent p-0 backdrop:bg-slate-950/65 backdrop:backdrop-blur-sm"
     >
       <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between">
@@ -206,7 +223,7 @@ export default function WalletModal({
               <i className="fa-solid fa-wallet" />
             </div>
             <div>
-              <h2 className="font-display font-black text-lg text-slate-900 leading-none">
+              <h2 id="wallet-modal-title" className="font-display font-black text-lg text-slate-900 leading-none">
                 TambolaWin Wallet
               </h2>
               <p className="text-[11px] text-slate-500">UPI &amp; USDT (BEP20) Rails</p>
@@ -573,6 +590,6 @@ export default function WalletModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

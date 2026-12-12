@@ -139,16 +139,17 @@ export default function App() {
     }
   }
 
-  async function handlePlayerAuthenticated(authenticatedUser) {
+  function handlePlayerAuthenticated(authenticatedUser) {
     setUser(authenticatedUser);
     if (authenticatedUser.preferred_currency) {
       setCurrency(authenticatedUser.preferred_currency);
     }
-    await refreshRooms();
     navigateView('lobby');
+    openWallet('deposit', 'UPI');
+    refreshRooms();
   }
 
-  function handleUpdateBalances(balances) {
+  const handleUpdateBalances = useCallback((balances) => {
     if (!balances) return;
     setUser((prev) =>
       prev
@@ -159,7 +160,7 @@ export default function App() {
           }
         : prev
     );
-  }
+  }, []);
 
   function openWallet(tab, rail) {
     setWalletOpening({ tab, rail });
@@ -174,6 +175,7 @@ export default function App() {
     setPlayerToken(null);
     setUser(null);
     setActiveRoomId(null);
+    setWalletOpening(null);
     navigateView('auth');
     addToast('Signed out cleanly.', 'success');
   }
@@ -269,7 +271,8 @@ export default function App() {
       </main>
 
       <WalletModal
-        opening={walletOpening}
+        key={user?.id}
+        opening={user && activeView !== 'admin-login' && activeView !== 'admin-dashboard' ? walletOpening : null}
         onClose={() => setWalletOpening(null)}
         currency={currency}
         onUpdateBalances={handleUpdateBalances}

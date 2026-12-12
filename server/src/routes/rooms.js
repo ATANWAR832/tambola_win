@@ -4,8 +4,10 @@ import { pool, withTransaction } from '../db/pool.js';
 import { optionalPlayerAuth, requirePlayerAuth } from '../middleware/auth.js';
 import { generateTambolaTicket, validatePrizeClaim } from '../utils/tambola.js';
 import { broadcastRoomEvent, subscribeRoomStream } from '../services/drawEngine.js';
+import { calculateRoomFinance, roomFinanceSummary, toPaise } from '../services/roomFinance.js';
 
 const router = express.Router();
+const isId = (id) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
 
 function formatRoomSummary(row) {
   return {
@@ -16,7 +18,7 @@ function formatRoomSummary(row) {
     ticket_price: Number(row.ticket_price),
     max_tickets: row.max_tickets,
     tickets_sold: row.tickets_sold,
-    prize_pool: Number(row.prize_pool),
+    ...roomFinanceSummary(row),
     status: row.status,
     starts_at: row.starts_at,
     draw_interval_sec: row.draw_interval_sec,
@@ -38,9 +40,17 @@ router.get('/', optionalPlayerAuth, async (req, res) => {
   try {
     const userId = req.user?.id || 0;
     const { rows } = await pool.query(
-      `SELECT r.*,
+      `WITH claim_totals AS (
+         SELECT room_id, prize_key, COUNT(*)::int AS claimed_count, SUM(payout_amount) AS paid
+         FROM prize_claims GROUP BY room_id, prize_key
+       ), room_claims AS (
+         SELECT room_id, SUM(paid) AS prizes_paid, jsonb_object_agg(prize_key, claimed_count) AS claim_counts
+         FROM claim_totals GROUP BY room_id
+       )
+       SELECT r.*, rc.prizes_paid, rc.claim_counts,
               (SELECT COUNT(*)::int FROM tickets t WHERE t.room_id = r.id AND t.user_id = $1) AS my_tickets_count
        FROM contest_rooms r
+       LEFT JOIN room_claims rc ON rc.room_id = r.id
        ORDER BY
          CASE r.status
            WHEN 'LIVE' THEN 1
@@ -52,21 +62,9 @@ router.get('/', optionalPlayerAuth, async (req, res) => {
       [userId]
     );
 
-    const claimsRes = await pool.query(
-      `SELECT room_id, prize_key, COUNT(*)::int AS claimed_count
-       FROM prize_claims
-       GROUP BY room_id, prize_key`
-    );
-
-    const claimCountsByRoom = {};
-    for (const row of claimsRes.rows) {
-      if (!claimCountsByRoom[row.room_id]) claimCountsByRoom[row.room_id] = {};
-      claimCountsByRoom[row.room_id][row.prize_key] = row.claimed_count;
-    }
-
     const rooms = rows.map((r) => {
       const formatted = formatRoomSummary(r);
-      const roomClaimCounts = claimCountsByRoom[r.id] || {};
+      const roomClaimCounts = r.claim_counts || {};
       formatted.prizes_config = formatted.prizes_config.map((p) => ({
         ...p,
         claimed_count: roomClaimCounts[p.key] || 0,
@@ -88,17 +86,18 @@ router.get('/', optionalPlayerAuth, async (req, res) => {
 router.get('/:id', requirePlayerAuth, async (req, res) => {
   try {
     const roomId = Number(req.params.id);
-    if (!Number.isInteger(roomId)) {
+    if (!isId(roomId)) {
       return res.status(400).json({ error: 'Invalid room ID.' });
     }
 
-    const [roomRes, ticketsRes, claimsRes] = await Promise.all([
-      pool.query('SELECT * FROM contest_rooms WHERE id = $1', [roomId]),
-      pool.query(
+    const [roomRes, ticketsRes, claimsRes] = await withTransaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const room = await client.query('SELECT * FROM contest_rooms WHERE id = $1', [roomId]);
+      const tickets = await client.query(
         'SELECT id, ticket_code, grid, daubed_numbers, created_at FROM tickets WHERE room_id = $1 AND user_id = $2 ORDER BY id ASC',
         [roomId, req.user.id]
-      ),
-      pool.query(
+      );
+      const claims = await client.query(
         `SELECT pc.id, pc.prize_key, pc.prize_label, pc.payout_amount, pc.claimed_at, pc.ticket_id,
                 u.full_name AS winner_name, t.ticket_code, (pc.user_id = $2) AS is_mine
          FROM prize_claims pc
@@ -107,8 +106,9 @@ router.get('/:id', requirePlayerAuth, async (req, res) => {
          WHERE pc.room_id = $1
          ORDER BY pc.claimed_at DESC`,
         [roomId, req.user.id]
-      ),
-    ]);
+      );
+      return [room, tickets, claims];
+    });
 
     if (roomRes.rows.length === 0) {
       return res.status(404).json({ error: 'Contest room not found.' });
@@ -116,6 +116,7 @@ router.get('/:id', requirePlayerAuth, async (req, res) => {
 
     const room = formatRoomSummary({
       ...roomRes.rows[0],
+      prizes_paid: claimsRes.rows.reduce((sum, claim) => sum + toPaise(claim.payout_amount), 0) / 100,
       my_tickets_count: ticketsRes.rows.length,
     });
 
@@ -148,7 +149,7 @@ router.get('/:id', requirePlayerAuth, async (req, res) => {
  */
 router.get('/:id/stream', requirePlayerAuth, async (req, res) => {
   const roomId = Number(req.params.id);
-  if (!Number.isInteger(roomId)) {
+  if (!isId(roomId)) {
     return res.status(400).json({ error: 'Invalid room ID.' });
   }
 
@@ -159,11 +160,11 @@ router.get('/:id/stream', requirePlayerAuth, async (req, res) => {
 
   try {
     const { rows } = await pool.query(
-      'SELECT id, status, current_ball, called_numbers, starts_at FROM contest_rooms WHERE id = $1',
+      'SELECT * FROM contest_rooms WHERE id = $1',
       [roomId]
     );
     if (rows.length > 0) {
-      res.write(`event: init\ndata: ${JSON.stringify(rows[0])}\n\n`);
+      res.write(`event: init\ndata: ${JSON.stringify(formatRoomSummary(rows[0]))}\n\n`);
     }
   } catch {
     // Stream continues safely
@@ -192,9 +193,14 @@ router.get('/:id/stream', requirePlayerAuth, async (req, res) => {
 router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
   try {
     const roomId = Number(req.params.id);
-    const quantity = Number(req.body?.quantity || 1);
-    if (!Number.isInteger(roomId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
+    const quantity = Number(req.body?.quantity ?? 1);
+    const requestId = req.body?.request_id ?? null;
+    if (!isId(roomId)) return res.status(400).json({ error: 'Invalid room ID.' });
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
       return res.status(400).json({ error: 'Quantity must be between 1 and 6 tickets.' });
+    }
+    if (requestId !== null && (typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))) {
+      return res.status(400).json({ error: 'Invalid purchase request ID.' });
     }
 
     const result = await withTransaction(async (client) => {
@@ -208,9 +214,24 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
         throw err;
       }
       const room = roomRes.rows[0];
-      if (room.status === 'COMPLETED') {
-        const err = new Error('This contest has already completed.');
-        err.status = 400;
+      if (requestId) {
+        const { rows: [prior] } = await client.query(
+          'SELECT id FROM wallet_transactions WHERE room_id = $1 AND user_id = $2 AND purchase_request_id = $3',
+          [roomId, req.user.id, requestId]
+        );
+        if (prior) {
+          const { rows: tickets } = await client.query(
+            'SELECT id, ticket_code, grid, daubed_numbers, created_at FROM tickets WHERE purchase_transaction_id = $1 ORDER BY id',
+            [prior.id]
+          );
+          if (tickets.length !== quantity) throw Object.assign(new Error('Purchase request ID was already used.'), { status: 409 });
+          const { rows: [user] } = await client.query('SELECT deposit_balance, winning_balance FROM users WHERE id = $1', [req.user.id]);
+          return { tickets, room, balances: user, replayed: true };
+        }
+      }
+      if (!roomFinanceSummary(room).sales_open) {
+        const err = new Error('Ticket sales are closed for this room.');
+        err.status = 409;
         throw err;
       }
       if (room.tickets_sold + quantity > room.max_tickets) {
@@ -230,15 +251,17 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
       }
 
       const userRes = await client.query(
-        'SELECT deposit_balance, winning_balance FROM users WHERE id = $1 FOR UPDATE',
+        'SELECT deposit_balance, winning_balance, status FROM users WHERE id = $1 FOR UPDATE',
         [req.user.id]
       );
-      const depositBal = Number(userRes.rows[0].deposit_balance);
-      const winningBal = Number(userRes.rows[0].winning_balance);
-      const totalCost = Number(room.ticket_price) * quantity;
+      const user = userRes.rows[0];
+      if (user?.status !== 'ACTIVE') throw Object.assign(new Error('This account is not active.'), { status: 403 });
+      const depositBal = toPaise(user.deposit_balance);
+      const winningBal = toPaise(user.winning_balance);
+      const totalCost = toPaise(room.ticket_price) * quantity;
 
       if (depositBal + winningBal < totalCost) {
-        const err = new Error(`Insufficient balance. Need ₹${totalCost.toFixed(2)} (Deposit + Winnings).`);
+        const err = new Error(`Insufficient balance. Need ₹${(totalCost / 100).toFixed(2)} (Deposit + Winnings).`);
         err.status = 400;
         throw err;
       }
@@ -252,39 +275,41 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
              winning_balance = winning_balance - $2
          WHERE id = $3
          RETURNING deposit_balance, winning_balance`,
-        [deductFromDeposit, deductFromWinning, req.user.id]
+        [deductFromDeposit / 100, deductFromWinning / 100, req.user.id]
+      );
+
+      const sold = room.tickets_sold + quantity;
+      const finance = room.dynamic_prizes ? calculateRoomFinance(room.ticket_price, sold) : room;
+      const commission = room.dynamic_prizes
+        ? (toPaise(finance.merchant_commission) - toPaise(room.merchant_commission)) / 100 : null;
+      const { rows: [purchase] } = await client.query(
+        `INSERT INTO wallet_transactions (user_id, room_id, txn_type, amount, reference_code, status, admin_note,
+                                          deposit_amount, winning_amount, merchant_commission, purchase_request_id)
+         VALUES ($1, $2, 'TICKET_BUY', $3, $4, 'COMPLETED', $5, $6, $7, $8, $9) RETURNING id`,
+        [req.user.id, roomId, totalCost / 100, room.room_code, `Purchased ${quantity} ticket(s) in ${room.title}`,
+          deductFromDeposit / 100, deductFromWinning / 100, commission, requestId]
       );
 
       const newTickets = [];
       for (let i = 0; i < quantity; i += 1) {
         const grid = generateTambolaTicket();
-        const ticketCode = `${room.room_code}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const ticketCode = `${room.room_code}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
         const tRes = await client.query(
-          `INSERT INTO tickets (room_id, user_id, ticket_code, grid)
-           VALUES ($1, $2, $3, $4::jsonb)
+          `INSERT INTO tickets (room_id, user_id, ticket_code, grid, purchase_transaction_id)
+           VALUES ($1, $2, $3, $4::jsonb, $5)
            RETURNING id, ticket_code, grid, daubed_numbers, created_at`,
-          [roomId, req.user.id, ticketCode, JSON.stringify(grid)]
+          [roomId, req.user.id, ticketCode, JSON.stringify(grid), purchase.id]
         );
         newTickets.push(tRes.rows[0]);
       }
 
       const updatedRoomRes = await client.query(
         `UPDATE contest_rooms
-         SET tickets_sold = tickets_sold + $1
+         SET tickets_sold = $1, total_collection = $3, merchant_commission = $4,
+             prize_pool = $5, prizes_config = $6::jsonb
          WHERE id = $2
          RETURNING *`,
-        [quantity, roomId]
-      );
-
-      await client.query(
-        `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, reference_code, status, admin_note)
-         VALUES ($1, 'TICKET_BUY', 'INTERNAL', $2, $3, 'COMPLETED', $4)`,
-        [
-          req.user.id,
-          totalCost,
-          room.room_code,
-          `Purchased ${quantity} ticket(s) in ${room.title}`,
-        ]
+        [sold, roomId, finance.total_collection, finance.merchant_commission, finance.prize_pool, JSON.stringify(finance.prizes_config)]
       );
 
       return {
@@ -297,12 +322,17 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
       };
     });
 
-    broadcastRoomEvent(roomId, 'tickets_sold', {
-      roomId,
-      tickets_sold: result.room.tickets_sold,
+    if (!result.replayed) {
+      broadcastRoomEvent(roomId, 'tickets_sold', { roomId, tickets_sold: result.room.tickets_sold });
+    }
+    return res.status(result.replayed ? 200 : 201).json({
+      ...result,
+      room: formatRoomSummary(result.room),
+      balances: {
+        deposit_balance: Number(result.balances.deposit_balance),
+        winning_balance: Number(result.balances.winning_balance),
+      },
     });
-
-    return res.status(201).json(result);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     console.error('Buy tickets error:', err);
@@ -319,6 +349,7 @@ router.post('/:id/tickets/:ticketId/daub', requirePlayerAuth, async (req, res) =
     const roomId = Number(req.params.id);
     const ticketId = Number(req.params.ticketId);
     const num = Number(req.body?.number);
+    if (!isId(roomId) || !isId(ticketId)) return res.status(400).json({ error: 'Invalid room or ticket ID.' });
     if (!Number.isInteger(num) || num < 1 || num > 90) {
       return res.status(400).json({ error: 'Invalid Tambola number.' });
     }
@@ -377,7 +408,7 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
     const ticketId = Number(req.body?.ticket_id);
     const prizeKey = String(req.body?.prize_key || '').toUpperCase();
 
-    if (!Number.isInteger(roomId) || !Number.isInteger(ticketId) || !prizeKey) {
+    if (!isId(roomId) || !isId(ticketId) || !prizeKey) {
       return res.status(400).json({ error: 'room, ticket_id, and prize_key are required.' });
     }
 
@@ -396,6 +427,12 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
         const err = new Error('Game has not started yet.');
         err.status = 400;
         throw err;
+      }
+      if (room.status === 'CANCELLED' || (room.dynamic_prizes && (
+        room.status === 'COMPLETED' || !room.finalized_at ||
+        (room.claims_close_at && room.claims_close_at.getTime() <= Date.now())
+      ))) {
+        throw Object.assign(new Error('Prize claims are closed for this room.'), { status: 409 });
       }
 
       const ticketRes = await client.query(
@@ -421,7 +458,7 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
         'SELECT ticket_id, user_id, prize_key FROM prize_claims WHERE room_id = $1',
         [roomId]
       );
-      if (room.single_prize_per_player && previousClaims.some((claim) => claim.user_id === req.user.id)) {
+      if ((room.dynamic_prizes || room.single_prize_per_player) && previousClaims.some((claim) => claim.user_id === req.user.id)) {
         const err = new Error('You already won a prize in this room. Each player can claim one prize.');
         err.status = 409;
         throw err;
@@ -437,7 +474,8 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
         err.status = 409;
         throw err;
       }
-      if (existingClaimsForKey.length >= Number(prizeCfg.max_winners)) {
+      const slots = room.dynamic_prizes ? 1 : Number(prizeCfg.max_winners);
+      if (existingClaimsForKey.length >= slots) {
         const err = new Error(`All ${prizeCfg.max_winners} winner slots for ${prizeCfg.label} are already claimed.`);
         err.status = 409;
         throw err;
@@ -451,29 +489,33 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
       }
 
       const payout = Number(prizeCfg.payout_per_winner);
+      if (payout <= 0) throw Object.assign(new Error('This pattern has no funded prize.'), { status: 409 });
       const insertedClaim = await client.query(
-        `INSERT INTO prize_claims (room_id, ticket_id, user_id, prize_key, prize_label, payout_amount)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO prize_claims (room_id, ticket_id, user_id, prize_key, prize_label, payout_amount, exclusive_prize, claimed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())
          RETURNING *`,
-        [roomId, ticketId, req.user.id, prizeKey, prizeCfg.label, payout]
+        [roomId, ticketId, req.user.id, prizeKey, prizeCfg.label, payout, room.dynamic_prizes]
       );
 
       const userUpd = await client.query(
         `UPDATE users
          SET winning_balance = winning_balance + $1
-         WHERE id = $2
+         WHERE id = $2 AND status = 'ACTIVE'
          RETURNING deposit_balance, winning_balance`,
         [payout, req.user.id]
       );
+      if (userUpd.rowCount === 0) throw Object.assign(new Error('This account is not active.'), { status: 403 });
 
       await client.query(
-        `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, reference_code, status, admin_note)
-         VALUES ($1, 'PRIZE_WIN', 'INTERNAL', $2, $3, 'COMPLETED', $4)`,
+        `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, reference_code, status, admin_note, room_id, prize_claim_id)
+         VALUES ($1, 'PRIZE_WIN', 'INTERNAL', $2, $3, 'COMPLETED', $4, $5, $6)`,
         [
           req.user.id,
           payout,
           `${room.room_code}:${prizeKey}`,
           `Won ${prizeCfg.label} on ticket ${ticket.ticket_code}`,
+          roomId,
+          insertedClaim.rows[0].id,
         ]
       );
 
@@ -483,7 +525,7 @@ router.post('/:id/claim', requirePlayerAuth, async (req, res) => {
         [roomId]
       );
       const countMap = Object.fromEntries(allClaimsRes.rows.map((r) => [r.prize_key, r.cnt]));
-      const allPrizesFilled = prizes.every((p) => (countMap[p.key] || 0) >= Number(p.max_winners));
+      const allPrizesFilled = prizes.every((p) => p.payout_per_winner <= 0 || (countMap[p.key] || 0) >= Number(p.max_winners));
       let newRoomStatus = room.status;
       if (allPrizesFilled && room.status !== 'COMPLETED') {
         await client.query(`UPDATE contest_rooms SET status = 'COMPLETED' WHERE id = $1`, [roomId]);

@@ -8,6 +8,8 @@
     "db:setup": "npm run db:setup --prefix server",
     "dev": "concurrently -n API,WEB -c green,amber \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "build": "npm run build --prefix client",
+    "build:hostinger": "node php/build-hostinger.mjs",
+    "build:hostinger:git": "node php/build-hostinger.mjs --git",
     "start": "npm start --prefix server",
     "test": "npm test --prefix server"
   },

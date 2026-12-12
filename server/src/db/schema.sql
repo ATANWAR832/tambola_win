@@ -52,6 +52,22 @@ CREATE TABLE IF NOT EXISTS contest_rooms (
 
 ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS auto_created BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS single_prize_per_player BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS dynamic_prizes BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS total_collection NUMERIC(14, 2) NOT NULL DEFAULT 0;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS merchant_commission NUMERIC(14, 2) NOT NULL DEFAULT 0;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS refunded_amount NUMERIC(14, 2) NOT NULL DEFAULT 0;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS finalized_at TIMESTAMPTZ;
+ALTER TABLE contest_rooms ADD COLUMN IF NOT EXISTS claims_close_at TIMESTAMPTZ;
+ALTER TABLE contest_rooms DROP CONSTRAINT IF EXISTS contest_rooms_status_check;
+ALTER TABLE contest_rooms ADD CONSTRAINT contest_rooms_status_check
+  CHECK (status IN ('UPCOMING', 'LIVE', 'PAUSED', 'COMPLETED', 'CANCELLED'));
+ALTER TABLE contest_rooms DROP CONSTRAINT IF EXISTS contest_rooms_finance_check;
+ALTER TABLE contest_rooms ADD CONSTRAINT contest_rooms_finance_check CHECK (
+  NOT dynamic_prizes OR (total_collection >= 0 AND merchant_commission >= 0 AND refunded_amount >= 0
+    AND prize_pool >= 0 AND total_collection = merchant_commission + prize_pool + refunded_amount
+    AND ((status = 'CANCELLED' AND refunded_amount = total_collection)
+      OR (status <> 'CANCELLED' AND refunded_amount = 0 AND merchant_commission = ROUND(total_collection * 0.30, 2))))
+);
 
 CREATE INDEX IF NOT EXISTS idx_active_automatic_rooms
   ON contest_rooms (id) WHERE auto_created AND status <> 'COMPLETED';
@@ -81,6 +97,10 @@ CREATE TABLE IF NOT EXISTS prize_claims (
 );
 
 CREATE INDEX IF NOT EXISTS idx_prize_claims_room ON prize_claims(room_id);
+ALTER TABLE prize_claims ALTER COLUMN payout_amount TYPE NUMERIC(14, 2);
+ALTER TABLE prize_claims ADD COLUMN IF NOT EXISTS exclusive_prize BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_prize_claims_one_per_pattern ON prize_claims(room_id, prize_key) WHERE exclusive_prize;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_prize_claims_one_per_player ON prize_claims(room_id, user_id) WHERE exclusive_prize;
 
 CREATE TABLE IF NOT EXISTS payment_merchants (
   id SERIAL PRIMARY KEY,
@@ -109,6 +129,22 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
 CREATE INDEX IF NOT EXISTS idx_wallet_txn_user ON wallet_transactions(user_id, created_at DESC);
 
 ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS usdt_quote JSONB;
+ALTER TABLE wallet_transactions DROP CONSTRAINT IF EXISTS wallet_transactions_txn_type_check;
+ALTER TABLE wallet_transactions ADD CONSTRAINT wallet_transactions_txn_type_check
+  CHECK (txn_type IN ('DEPOSIT', 'WITHDRAWAL', 'TICKET_BUY', 'TICKET_REFUND', 'PRIZE_WIN', 'REFERRAL_BONUS', 'ADMIN_ADJUST'));
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES contest_rooms(id) ON DELETE SET NULL;
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS deposit_amount NUMERIC(14, 2);
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS winning_amount NUMERIC(14, 2);
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS merchant_commission NUMERIC(14, 2);
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS purchase_request_id UUID;
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS refunded_transaction_id INTEGER REFERENCES wallet_transactions(id) ON DELETE SET NULL;
+ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS prize_claim_id INTEGER REFERENCES prize_claims(id) ON DELETE SET NULL;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS purchase_transaction_id INTEGER REFERENCES wallet_transactions(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_wallet_txn_room ON wallet_transactions(room_id) WHERE room_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tickets_purchase ON tickets(purchase_transaction_id) WHERE purchase_transaction_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txn_refund ON wallet_transactions(refunded_transaction_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txn_claim ON wallet_transactions(prize_claim_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txn_purchase_request ON wallet_transactions(room_id, user_id, purchase_request_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txn_usdt_quote
   ON wallet_transactions ((usdt_quote->>'id')) WHERE usdt_quote IS NOT NULL;

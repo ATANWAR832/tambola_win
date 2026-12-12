@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
 import PaymentGatewayForm from './PaymentGatewayForm.jsx';
+import ContestFinance from './ContestFinance.jsx';
 
 const TIER_DEFAULT_PRICES = {
   STARTER: '50',
@@ -12,75 +13,8 @@ const TIER_DEFAULT_PRICES = {
 };
 const TICKET_PRICES = [10, 30, 50, 100, 200, 250, 300, 400, 500, 1000];
 
-function AdminUsdtPopup({ onDismiss, onOpenFinance }) {
-  const dialogRef = useRef(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="admin-usdt-title"
-      aria-describedby="admin-usdt-description"
-      onCancel={(event) => {
-        event.preventDefault();
-        onDismiss();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onDismiss();
-      }}
-      className="m-auto w-[calc(100%_-_2rem)] max-w-xl rounded-3xl border border-amber-300 bg-emerald-950 p-0 text-white shadow-2xl backdrop:bg-slate-950/60"
-    >
-      <div className="relative bg-gradient-to-br from-emerald-950 via-teal-900 to-amber-950 p-5 sm:p-7">
-        <button
-          type="button"
-          aria-label="Dismiss USDT popup"
-          onClick={onDismiss}
-          className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-xl bg-white/10 text-sm hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
-        >
-          <i className="fa-solid fa-xmark" aria-hidden="true" />
-        </button>
-        <div className="flex items-start gap-3.5 pr-10 sm:gap-4">
-          <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-amber-300 font-display text-2xl font-black text-emerald-950 sm:size-12">
-            ₮
-          </span>
-          <div>
-            <h2 id="admin-usdt-title" className="font-display text-xl font-black leading-tight sm:text-2xl">
-              USDT (BEP20) deposits and withdrawals
-            </h2>
-            <p id="admin-usdt-description" className="mt-2 text-sm leading-relaxed text-emerald-50">
-              Review deposit references, withdrawal quotes, and payout status in the finance queue.
-            </p>
-          </div>
-        </div>
-        <div className="mt-5 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenFinance('queue')}
-            className="rounded-xl bg-amber-300 px-4 py-2.5 font-display text-sm font-extrabold text-emerald-950 hover:bg-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
-          >
-            View USDT Transactions
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenFinance('gateways')}
-            className="rounded-xl border border-white/40 bg-white/10 px-4 py-2.5 font-display text-sm font-extrabold text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200"
-          >
-            Manage Payment Gateways
-          </button>
-        </div>
-      </div>
-    </dialog>
-  );
-}
-
 export default function AdminDashboardView({ currency, onSettingsUpdated, addToast }) {
   const [activeTab, setActiveTab] = useState('rooms');
-  const [showUsdtPopup, setShowUsdtPopup] = useState(true);
   const [stats, setStats] = useState({});
   const [rooms, setRooms] = useState([]);
   const [roomAutomation, setRoomAutomation] = useState(null);
@@ -114,10 +48,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   // Finance filter & merchant creation state
   const [txnFilter, setTxnFilter] = useState('ALL');
   const [usdtOnly, setUsdtOnly] = useState(false);
-  const financeQueueRef = useRef(null);
-  const gatewaysRef = useRef(null);
   const gatewayFormRef = useRef(null);
-  const financeScrollTarget = useRef(null);
   const [editingMerchant, setEditingMerchant] = useState(null);
 
   // Support filter & reply drafts
@@ -153,39 +84,26 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   }, []);
 
   useEffect(() => {
-    if (activeTab !== 'finance' || !financeScrollTarget.current) return;
-    const target = financeScrollTarget.current === 'queue' ? financeQueueRef : gatewaysRef;
-    financeScrollTarget.current = null;
-    target.current?.focus({ preventScroll: true });
-    target.current?.scrollIntoView({ block: 'start' });
-  }, [activeTab]);
-
-  useEffect(() => {
     if (!editingMerchant || activeTab !== 'finance') return;
     gatewayFormRef.current?.querySelector('#merchant-upi-input')?.focus({ preventScroll: true });
     gatewayFormRef.current?.scrollIntoView({ block: 'start' });
   }, [activeTab, editingMerchant]);
 
-  function openFinance(target) {
-    financeScrollTarget.current = target;
-    setShowUsdtPopup(false);
-    setTxnFilter('ALL');
-    setUsdtOnly(target === 'queue');
-    setActiveTab('finance');
-  }
-
   const automaticRoomsEnabled = roomAutomation?.enabled === true;
   useEffect(() => {
-    if (!automaticRoomsEnabled || activeTab !== 'rooms') return;
+    if (!['rooms', 'contest-finance'].includes(activeTab)) return;
 
     let active = true;
     let timer;
     async function refreshRooms() {
       try {
-        const { rooms: currentRooms, automation } = await api.admin.getRooms();
+        const [{ rooms: currentRooms, automation }, { stats: currentStats }] = await Promise.all([
+          api.admin.getRooms(), api.admin.overview(),
+        ]);
         if (active) {
           setRooms(currentRooms);
           setRoomAutomation(automation);
+          setStats(currentStats);
         }
       } catch {
         // Keep showing the most recent room list while the API reconnects.
@@ -198,7 +116,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       active = false;
       window.clearTimeout(timer);
     };
-  }, [activeTab, automaticRoomsEnabled]);
+  }, [activeTab]);
 
   async function handleRoomAutomation() {
     setSavingRoomAutomation(true);
@@ -275,6 +193,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   }
 
   async function handleRoomAction(roomId, action) {
+    if (action === 'CANCEL' && !window.confirm('Cancel this room and refund all ticket purchases?')) return;
     try {
       await api.admin.roomAction(roomId, action);
       addToast(`Room action ${action} executed.`, 'success');
@@ -423,7 +342,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   const tabs = [
     { id: 'rooms', label: 'Contest Pools', icon: 'fa-dice' },
     { id: 'users', label: 'Players & Wallets', icon: 'fa-users' },
-    { id: 'finance', label: 'Gateways & Payouts', icon: 'fa-indian-rupee-sign' },
+    { id: 'finance', label: 'Payment Gateways & Payouts', icon: 'fa-indian-rupee-sign' },
+    { id: 'contest-finance', label: 'Contest Finance', icon: 'fa-chart-line' },
     { id: 'support', label: 'Support Desk', icon: 'fa-headset' },
     { id: 'settings', label: 'Settings', icon: 'fa-sliders' },
   ];
@@ -444,9 +364,6 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
           <i className="fa-solid fa-rotate" />
           <span>Refresh Live Data</span>
         </button>
-        {showUsdtPopup && (
-          <AdminUsdtPopup onDismiss={() => setShowUsdtPopup(false)} onOpenFinance={openFinance} />
-        )}
       </div>
 
       {/* Overview KPI Cards */}
@@ -487,6 +404,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       </div>
 
       {/* ROOMS TAB */}
+      {activeTab === 'contest-finance' && <ContestFinance stats={stats} rooms={rooms} currency={currency} />}
       {activeTab === 'rooms' && (
         <div id="admin-tab-rooms" className="space-y-5">
           {roomAutomation && (
@@ -684,7 +602,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                       Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                     </p>
                   )}
-                  {r.status !== 'COMPLETED' && (
+                  {!['COMPLETED', 'CANCELLED'].includes(r.status) && (
                     <form onSubmit={(e) => handlePoolSettings(e, r.id)} className="flex flex-wrap items-end gap-2 pt-2">
                       <label className="text-[11px] font-bold text-slate-700">
                         Ticket capacity
@@ -718,48 +636,49 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  <button
+                  {['UPCOMING', 'PAUSED'].includes(r.status) && <button
                     type="button"
-                    onClick={() => handleRoomAction(r.id, 'START')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                    disabled={r.dynamic_prizes && r.tickets_sold === 0}
+                    onClick={() => handleRoomAction(r.id, r.status === 'PAUSED' ? 'RESUME' : 'START')}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
                   >
-                    Start / Live
-                  </button>
-                  <button
+                    {r.status === 'PAUSED' ? 'Resume' : 'Start Draw'}
+                  </button>}
+                  {r.status === 'LIVE' && !r.claims_close_at && <button
                     type="button"
                     onClick={() => handleRoomAction(r.id, 'PAUSE')}
                     className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold"
                   >
                     Pause
-                  </button>
-                  <button
+                  </button>}
+                  {r.status === 'LIVE' && !r.claims_close_at && <button
                     type="button"
                     onClick={() => handleRoomAction(r.id, 'CALL_NEXT')}
                     className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
                   >
                     Call Next Ball
-                  </button>
-                  <button
+                  </button>}
+                  {!r.dynamic_prizes && !['COMPLETED', 'CANCELLED'].includes(r.status) && <button
                     type="button"
                     onClick={() => handleRoomAction(r.id, 'COMPLETE')}
                     className="px-3 py-1.5 rounded-xl bg-indigo-100 text-indigo-800 text-xs font-bold"
                   >
                     Complete
-                  </button>
-                  <button
+                  </button>}
+                  {r.dynamic_prizes && r.claims_count === 0 && !['COMPLETED', 'CANCELLED'].includes(r.status) && <button
                     type="button"
-                    onClick={() => handleRoomAction(r.id, 'RESET')}
-                    className="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-800 text-xs font-bold"
+                    onClick={() => handleRoomAction(r.id, 'CANCEL')}
+                    className="px-3 py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold"
                   >
-                    Reset
-                  </button>
-                  <button
+                    Cancel &amp; Refund
+                  </button>}
+                  {r.tickets_sold === 0 && <button
                     type="button"
                     onClick={() => handleDeleteRoom(r.id)}
                     className="px-3 py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold"
                   >
                     Delete
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
@@ -876,8 +795,6 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
           </div>
 
           <section
-            ref={gatewaysRef}
-            tabIndex={-1}
             aria-labelledby="admin-payment-gateways-heading"
             className="glass-card scroll-mt-24 rounded-3xl p-5 space-y-3"
           >
@@ -956,8 +873,6 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
           </section>
 
           <section
-            ref={financeQueueRef}
-            tabIndex={-1}
             aria-labelledby="admin-finance-queue-heading"
             className="glass-card scroll-mt-24 rounded-3xl p-5 space-y-3"
           >

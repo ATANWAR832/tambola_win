@@ -6,3 +6,4 @@ server/.env
 client/.env
 *.log
 .DS_Store
+php/tambola-private/config.php

@@ -11,6 +11,20 @@ import {
   hashPassword,
   verifyPassword,
 } from '../src/utils/crypto.js';
+import { calculateRoomFinance, toPaise } from '../src/services/roomFinance.js';
+
+it('allocates all ticket revenue between commission and prizes to the nearest paise', () => {
+  const finance = calculateRoomFinance(100, 1);
+  assert.equal(finance.merchant_commission, 30);
+  assert.equal(finance.prize_pool, 70);
+  assert.deepEqual(finance.prizes_config.map((prize) => prize.payout_per_winner), [20, 12, 7, 7, 7, 6, 5, 6]);
+  for (let paise = 0; paise < 500; paise += 1) {
+    const split = calculateRoomFinance(paise / 100, 1);
+    const distributed = split.prizes_config.reduce((sum, prize) => sum + toPaise(prize.payout_per_winner), 0);
+    assert.equal(distributed, toPaise(split.prize_pool));
+    assert.equal(distributed + toPaise(split.merchant_commission), paise);
+  }
+});
 
 describe('Tambola Ticket Generator & Claim Validator', () => {
   it('generates 500 valid 3x9 Indian Tambola tickets obeying all invariants', () => {

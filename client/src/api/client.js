@@ -1,5 +1,10 @@
 const PLAYER_TOKEN_KEY = 'twp_player_token';
 const ADMIN_TOKEN_KEY = 'twp_admin_token';
+const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN || '').trim().replace(/\/+$/, '');
+
+export function apiUrl(path) {
+  return `${API_ORIGIN}${path}`;
+}
 
 export function getPlayerToken() {
   return localStorage.getItem(PLAYER_TOKEN_KEY);
@@ -23,7 +28,7 @@ async function request(path, { method = 'GET', body, token } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -65,7 +70,7 @@ export const api = {
     buy: (roomId, quantity) =>
       request(`/api/rooms/${roomId}/buy`, {
         method: 'POST',
-        body: { quantity },
+        body: { quantity, request_id: globalThis.crypto?.randomUUID?.() },
         token: getPlayerToken(),
       }),
     daub: (roomId, ticketId, number) =>
@@ -135,6 +140,7 @@ export const api = {
         token: getAdminToken(),
       }),
     getFinance: () => request('/api/admin/finance', { token: getAdminToken() }),
+    getRoomTransactions: (before) => request(`/api/admin/room-transactions${before ? `?before=${before}` : ''}`, { token: getAdminToken() }),
     createMerchant: (payload) =>
       request('/api/admin/merchants', { method: 'POST', body: payload, token: getAdminToken() }),
     updateMerchant: (merchantId, payload) =>

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { pool, withTransaction } from '../db/pool.js';
-import { buildPrizesConfig, TIER_DEFAULTS } from '../utils/tambola.js';
+import { TIER_DEFAULTS } from '../utils/tambola.js';
+import { calculateRoomFinance } from './roomFinance.js';
 
 const AUTOMATION_KEY = 'contest_room_automation';
 const AUTOMATIC_ROOM = {
@@ -18,23 +19,21 @@ export async function createContestRoom(
   { title, tier, ticket_price, max_tickets, starts_in_mins, draw_interval_sec, auto_draw },
   { automatic = false } = {}
 ) {
-  const status = starts_in_mins === 0 ? 'LIVE' : 'UPCOMING';
   const startsAt = new Date(Date.now() + starts_in_mins * 60_000);
-  const prizes = buildPrizesConfig(ticket_price, max_tickets, { singlePrizePerPlayer: true });
-  const prizePool = prizes.reduce((sum, prize) => sum + prize.payout_per_winner * prize.max_winners, 0);
+  const { prizes_config } = calculateRoomFinance(ticket_price, 0);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const roomCode = `TWP-${crypto.randomInt(100, 999)}${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
     const { rows: [room] } = await client.query(
       `INSERT INTO contest_rooms (
-        room_code, title, tier, ticket_price, max_tickets, prize_pool,
-        status, starts_at, draw_interval_sec, auto_draw, prizes_config, auto_created, single_prize_per_player
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, TRUE)
+        room_code, title, tier, ticket_price, max_tickets, starts_at, draw_interval_sec,
+        auto_draw, prizes_config, auto_created, single_prize_per_player, dynamic_prizes
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, TRUE, TRUE)
       ON CONFLICT (room_code) DO NOTHING
       RETURNING *`,
       [
-        roomCode, title, tier, ticket_price, max_tickets, prizePool, status, startsAt,
-        draw_interval_sec, auto_draw, JSON.stringify(prizes), automatic,
+        roomCode, title, tier, ticket_price, max_tickets, startsAt,
+        draw_interval_sec, auto_draw, JSON.stringify(prizes_config), automatic,
       ]
     );
     if (room) return room;
@@ -53,7 +52,7 @@ export async function getRoomAutomation() {
 
 async function createNextAutomaticRoom(client) {
   const { rowCount } = await client.query(
-    "SELECT id FROM contest_rooms WHERE auto_created AND status <> 'COMPLETED' LIMIT 1"
+    "SELECT id FROM contest_rooms WHERE auto_created AND status IN ('UPCOMING', 'LIVE', 'PAUSED') LIMIT 1"
   );
   if (rowCount > 0) return null;
   return createContestRoom(client, AUTOMATIC_ROOM, { automatic: true });

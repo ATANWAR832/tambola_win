@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, getPlayerToken } from '../api/client.js';
-import { formatMoney, formatPrizeMoney } from '../utils/currency.js';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, apiUrl, getPlayerToken } from '../api/client.js';
+import { formatPrizeMoney } from '../utils/currency.js';
+import RoomPrizeBreakdown from './RoomPrizeBreakdown.jsx';
 
 export default function LiveArenaView({
   roomId,
@@ -15,28 +16,36 @@ export default function LiveArenaView({
   const [claims, setClaims] = useState([]);
   const [autoDaub, setAutoDaub] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [claimingKey, setClaimingKey] = useState(null);
   const [buyingQty, setBuyingQty] = useState(1);
   const [buying, setBuying] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
+  const latestLoad = useRef(0);
 
   const loadRoomState = useCallback(async () => {
     if (!roomId) return;
+    const request = ++latestLoad.current;
     try {
       const data = await api.rooms.get(roomId);
+      if (request !== latestLoad.current) return;
       setRoom(data.room);
       setTickets(data.tickets);
       setClaims(data.claims);
+      setLoadError('');
     } catch (err) {
-      addToast(err.message, 'error');
+      if (request === latestLoad.current) setLoadError(err.message);
     } finally {
-      setLoading(false);
+      if (request === latestLoad.current) setLoading(false);
     }
-  }, [roomId, addToast]);
+  }, [roomId]);
 
   useEffect(() => {
     setLoading(true);
+    setRoom(null);
+    setLoadError('');
     loadRoomState();
+    return () => { latestLoad.current += 1; };
   }, [loadRoomState]);
 
   useEffect(() => {
@@ -47,8 +56,28 @@ export default function LiveArenaView({
   // Subscribe to Server-Sent Events for instant live draws & prize claims
   useEffect(() => {
     if (!roomId) return undefined;
+    if (import.meta.env.VITE_ROOM_POLLING === 'true') {
+      let active = true;
+      let timer;
+      async function refresh() {
+        if (!document.hidden) await loadRoomState();
+        if (active) timer = window.setTimeout(refresh, 1500);
+      }
+      timer = window.setTimeout(refresh, 1500);
+      return () => {
+        active = false;
+        window.clearTimeout(timer);
+      };
+    }
     const token = getPlayerToken();
-    const es = new EventSource(`/api/rooms/${roomId}/stream?token=${encodeURIComponent(token || '')}`);
+    const streamPath = `/api/rooms/${roomId}/stream?token=${encodeURIComponent(token || '')}`;
+    const es = new EventSource(apiUrl(streamPath));
+    let connected = false;
+    es.addEventListener('open', () => {
+      if (connected) loadRoomState();
+      connected = true;
+    });
+    es.addEventListener('tickets_sold', loadRoomState);
 
     es.addEventListener('ball_called', (e) => {
       const payload = JSON.parse(e.data);
@@ -59,6 +88,7 @@ export default function LiveArenaView({
               status: payload.status,
               current_ball: payload.current_ball,
               called_numbers: payload.called_numbers,
+              claims_close_at: payload.claims_close_at,
             }
           : prev
       );
@@ -66,16 +96,10 @@ export default function LiveArenaView({
 
     es.addEventListener('room_status', (e) => {
       const payload = JSON.parse(e.data);
-      setRoom((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: payload.status,
-              current_ball: payload.current_ball,
-              called_numbers: payload.called_numbers,
-            }
-          : prev
-      );
+      setRoom((prev) => prev ? { ...prev, ...payload, sales_open: false } : prev);
+      if (payload.status === 'CANCELLED') {
+        loadRoomState();
+      }
     });
 
     es.addEventListener('room_config', (e) => {
@@ -90,6 +114,7 @@ export default function LiveArenaView({
         return [payload.claim, ...prev];
       });
       setRoom((prev) => (prev ? { ...prev, status: payload.room_status } : prev));
+      loadRoomState();
       addToast(
         `${payload.claim.winner_name} won ${payload.claim.prize_label}!`,
         'success'
@@ -97,7 +122,13 @@ export default function LiveArenaView({
     });
 
     return () => es.close();
-  }, [roomId, addToast]);
+  }, [roomId, addToast, loadRoomState]);
+
+  useEffect(() => {
+    if (room?.status === 'CANCELLED') {
+      api.auth.me().then(({ user }) => onUpdateBalances(user)).catch(() => {});
+    }
+  }, [room?.status, onUpdateBalances]);
 
   const calledNumbers = useMemo(() => room?.called_numbers || [], [room]);
   const calledSet = useMemo(() => new Set(calledNumbers), [calledNumbers]);
@@ -149,8 +180,7 @@ export default function LiveArenaView({
     try {
       const res = await api.rooms.buy(room.id, buyingQty);
       onUpdateBalances(res.balances);
-      setTickets((prev) => [...prev, ...res.tickets]);
-      setRoom((prev) => (prev ? { ...prev, tickets_sold: res.room.tickets_sold } : prev));
+      await loadRoomState();
       addToast(`Added ${res.tickets.length} ticket(s) to this arena!`, 'success');
     } catch (err) {
       addToast(err.message, 'error');
@@ -181,7 +211,13 @@ export default function LiveArenaView({
   if (loading || !room) {
     return (
       <section id="view-player-live" className="glass-card rounded-3xl p-10 text-center text-sm font-bold text-slate-500">
-        Loading Live Tambola Arena...
+        {loadError ? (
+          <div className="space-y-3">
+            <p role="alert">{loadError}</p>
+            <button type="button" onClick={loadRoomState} className="rounded-xl bg-emerald-700 px-4 py-2 text-white">Retry</button>
+            <button type="button" onClick={onBackToLobby} className="ml-2 rounded-xl bg-slate-100 px-4 py-2 text-slate-900">Lobby</button>
+          </div>
+        ) : 'Loading Live Tambola Arena…'}
       </section>
     );
   }
@@ -192,6 +228,10 @@ export default function LiveArenaView({
   }
   const wonPrizeInRoom = room.single_prize_per_player
     && claims.some((claim) => claim.is_mine || claim.user_id === playerId);
+  const claimsClosed = room.status === 'CANCELLED' || (room.dynamic_prizes && (
+    room.status === 'COMPLETED' || (room.claims_close_at && new Date(room.claims_close_at).getTime() <= nowMs)
+  ));
+  const salesOpen = room.sales_open && (!room.dynamic_prizes || new Date(room.starts_at).getTime() > nowMs);
 
   return (
     <section id="view-player-live" className="space-y-5">
@@ -204,7 +244,7 @@ export default function LiveArenaView({
           <span id="live-prestart-seconds" className="text-xl underline">
             {prestartSeconds}s
           </span>{' '}
-          • Grab your tickets now!
+          {salesOpen && ' · Ticket sales are open'}
         </div>
       )}
 
@@ -280,7 +320,7 @@ export default function LiveArenaView({
                 </span>
               </div>
               <div className="text-[11px] text-emerald-200/80 mt-0.5">
-                {room.tickets_sold} / {room.max_tickets} players joined
+                {room.tickets_sold} / {room.max_tickets} tickets sold
               </div>
             </div>
           </div>
@@ -311,6 +351,13 @@ export default function LiveArenaView({
         </div>
       </div>
 
+      {room.claims_close_at && !claimsClosed && room.status !== 'COMPLETED' && (
+        <p className="rounded-xl bg-amber-100 p-3 text-sm font-bold text-amber-950">
+          Final claims close in {Math.ceil((new Date(room.claims_close_at).getTime() - nowMs) / 1000)} seconds.
+        </p>
+      )}
+      <RoomPrizeBreakdown room={room} claims={claims} currency={currency} claimsClosed={claimsClosed || room.status === 'COMPLETED'} />
+
       {/* Main Arena Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Player Standing + Tickets */}
@@ -335,7 +382,7 @@ export default function LiveArenaView({
               )}
             </div>
 
-            {room.status !== 'COMPLETED' && tickets.length < 12 && (
+            {salesOpen && room.tickets_sold < room.max_tickets && tickets.length < 12 && (
               <div className="flex items-center gap-1.5">
                 <select
                   aria-label="Buy more tickets quantity"
@@ -355,7 +402,7 @@ export default function LiveArenaView({
                   onClick={handleBuyMore}
                   className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
                 >
-                  {buying ? 'Buying...' : `Buy (${formatMoney(room.ticket_price * buyingQty, currency)})`}
+                  {buying ? 'Buying...' : `Buy (${formatPrizeMoney(room.ticket_price * buyingQty, currency)})`}
                 </button>
               </div>
             )}
@@ -368,7 +415,7 @@ export default function LiveArenaView({
                   You don&apos;t own a ticket in this room yet.
                 </p>
                 <p className="text-xs text-slate-500">
-                  Purchase a ticket above ({formatMoney(room.ticket_price, currency)}) to play and claim cash prizes!
+                  {salesOpen ? `Purchase a ticket for ${formatPrizeMoney(room.ticket_price, currency)} to enter the room.` : 'You have no tickets for this room.'}
                 </p>
               </div>
             ) : (
@@ -445,6 +492,8 @@ export default function LiveArenaView({
                               slotsFull ||
                               waitingForFirst ||
                               wonPrizeInRoom ||
+                              claimsClosed ||
+                              prize.payout_per_winner <= 0 ||
                               isBusy ||
                               room.status === 'UPCOMING'
                             }
@@ -480,7 +529,7 @@ export default function LiveArenaView({
           </div>
         </div>
 
-        {/* Right: 1-90 Master Board & Winners List */}
+        {/* Right: 1-90 Master Board */}
         <div className="lg:col-span-5 space-y-4">
           <div className="glass-card rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -517,39 +566,6 @@ export default function LiveArenaView({
             </div>
           </div>
 
-          <div className="glass-card rounded-3xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-black text-sm text-slate-900">
-                Verified Prize Winners
-              </h3>
-              <span className="text-[11px] font-bold text-slate-500">{claims.length} Claimed</span>
-            </div>
-
-            <div id="live-winners-list" className="space-y-1.5 text-xs max-h-72 overflow-y-auto">
-              {claims.length === 0 ? (
-                <div className="p-3 rounded-xl bg-slate-50 text-slate-500 text-center">
-                  No claims yet — be the first to claim Early Five!
-                </div>
-              ) : (
-                claims.map((c) => (
-                  <div
-                    key={c.id}
-                    className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100 flex items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="font-extrabold text-slate-900">
-                        {c.prize_label} • {c.winner_name}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-500">{c.ticket_code}</div>
-                    </div>
-                    <span className="font-display font-black text-emerald-700">
-                      +{formatPrizeMoney(c.payout_amount, currency)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </div>
       </div>
     </section>

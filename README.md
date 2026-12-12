@@ -2,6 +2,8 @@
 
 Full-stack 90-ball Tambola (Housie) multi-winner cash contest platform built with **React**, **Node.js**, **Express**, and **PostgreSQL**.
 
+The **PHP and MariaDB** version runs on Hostinger Premium Web Hosting using the same React screens. See the [Hostinger deployment guide](php/HOSTINGER.md).
+
 ## Tech Stack
 - **Frontend:** React 18, Vite, Tailwind CSS, Font Awesome, QRCode (UPI QR generation)
 - **Backend:** Node.js, Express, Server-Sent Events (live ball draw stream), JWT + scrypt auth
@@ -51,6 +53,22 @@ Full-stack 90-ball Tambola (Housie) multi-winner cash contest platform built wit
 
 New players finish their profile after choosing a Google account. Existing players enter their TambolaWin password once to connect Google to their existing profile and wallet.
 
+## Deploy the Frontend on Netlify
+
+1. Run `npm start` on a Node.js host for the Express API. Configure `DATABASE_URL` for the hosted PostgreSQL database and set the server variables from `server/.env.example` on that host. Set `CLIENT_ORIGIN` to the exact Netlify site origin, such as `https://tambolawin.netlify.app`.
+2. Add `VITE_API_ORIGIN` to the Netlify build environment with the backend's public HTTPS origin, such as `https://api.example.com`. Redeploy the site to include it in the Vite build. Login requests and live draws use this origin.
+3. For Google sign-in, set the four `VITE_FIREBASE_*` variables in the Netlify build environment and set the matching `FIREBASE_PROJECT_ID` on the backend. Add the Netlify hostname to **Firebase Authentication → Settings → Authorized domains**.
+4. Open `/api/health` on the backend URL and verify that it returns `200` with `"ok": true` before testing sign-in from Netlify.
+
+## Contest Finance
+
+- Ticket sales close when the draw starts. The server allocates 30% of paid sales to merchant commission and 70% to the eight prizes, then locks prize amounts for the draw. Amounts are rounded in paise, with leftover paise assigned by largest fractional share in pattern order.
+- The first valid claim processed under the room's database lock wins. Each pattern and each player can receive one prize per room. Claims close 60 seconds after the final ball or as soon as all funded prizes are claimed.
+- Admins can cancel a room before any prize is paid. The system reverses its commission and restores each purchase to its original deposit and winning balances. After the claim window, unclaimed amounts are reported separately and remain unallocated to winners or commission.
+- **Admin → Contest Finance** shows the ticket ledger, internal merchant commission, wallet payouts, refunds, and room totals. Commission is accrued in the ledger. The app has no external merchant settlement integration.
+- The new rules apply to new rooms and empty upcoming rooms. Existing funded or started rooms retain their recorded prize terms and payout history. New ticket sales are closed for those legacy rooms because their historical debits lack the wallet split required for exact refunds.
+
 ## Seeded Local Development Accounts
+
 - **Demo Player (`/`):** `player@tambolawin.com` / `Player@123` (Referral code: `TWP4821`)
 - **Admin Panel (`/admin`):** Open `http://localhost:5173/admin` (or click `Admin` in the footer). Credentials are configured via `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `server/.env`.

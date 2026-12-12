@@ -53,8 +53,11 @@ export async function callNextBallForRoom(roomId, force = false) {
     );
     if (rows.length === 0) return null;
     const room = rows[0];
-    if (room.status === 'COMPLETED') return room;
-    if (!force && room.status !== 'LIVE') return room;
+    const closed = ['COMPLETED', 'CANCELLED'].includes(room.status) || room.claims_close_at;
+    if (closed || (room.status !== 'LIVE' && (!force || room.dynamic_prizes))) {
+      if (force) throw Object.assign(new Error('Only a live draw with balls remaining can call the next number.'), { status: 409 });
+      return room;
+    }
 
     const called = Array.isArray(room.called_numbers) ? [...room.called_numbers] : [];
     const nextBall = pickNextBall(called);
@@ -68,13 +71,15 @@ export async function callNextBallForRoom(roomId, force = false) {
     }
 
     called.push(nextBall);
-    const nextStatus = called.length >= 90 ? 'COMPLETED' : room.status === 'UPCOMING' ? 'LIVE' : room.status;
+    const lastBall = called.length === 90;
+    const nextStatus = lastBall && !room.dynamic_prizes ? 'COMPLETED' : room.status === 'UPCOMING' ? 'LIVE' : room.status;
     const upd = await client.query(
       `UPDATE contest_rooms
-       SET called_numbers = $1::jsonb, current_ball = $2, status = $3
+       SET called_numbers = $1::jsonb, current_ball = $2, status = $3,
+           claims_close_at = CASE WHEN $5 THEN clock_timestamp() + INTERVAL '60 seconds' ELSE claims_close_at END
        WHERE id = $4
        RETURNING *`,
-      [JSON.stringify(called), nextBall, nextStatus, roomId]
+      [JSON.stringify(called), nextBall, nextStatus, roomId, lastBall && room.dynamic_prizes]
     );
     return upd.rows[0];
   });
@@ -86,6 +91,7 @@ export async function callNextBallForRoom(roomId, force = false) {
     status: updatedRoom.status,
     current_ball: updatedRoom.current_ball,
     called_numbers: updatedRoom.called_numbers,
+    claims_close_at: updatedRoom.claims_close_at,
   });
   return updatedRoom;
 }
@@ -99,9 +105,10 @@ async function runEngineTick() {
   try {
     const promoted = await pool.query(
       `UPDATE contest_rooms
-       SET status = 'LIVE'
+       SET status = CASE WHEN dynamic_prizes AND tickets_sold = 0 THEN 'CANCELLED' ELSE 'LIVE' END,
+           finalized_at = CASE WHEN dynamic_prizes THEN clock_timestamp() ELSE finalized_at END
        WHERE status = 'UPCOMING' AND starts_at <= NOW()
-       RETURNING id, status, starts_at, called_numbers, current_ball`
+       RETURNING id, status, starts_at, called_numbers, current_ball, finalized_at`
     );
     for (const room of promoted.rows) {
       lastDrawTimestamp.set(String(room.id), Date.now());
@@ -110,13 +117,22 @@ async function runEngineTick() {
         status: room.status,
         current_ball: room.current_ball,
         called_numbers: room.called_numbers,
+        finalized_at: room.finalized_at,
+        sales_open: false,
       });
     }
+
+    const { rows: closedRooms } = await pool.query(
+      `UPDATE contest_rooms SET status = 'COMPLETED'
+       WHERE status IN ('LIVE', 'PAUSED') AND claims_close_at <= clock_timestamp()
+       RETURNING id, status`
+    );
+    for (const room of closedRooms) broadcastRoomEvent(room.id, 'room_status', { status: room.status });
 
     const { rows: liveRooms } = await pool.query(
       `SELECT id, draw_interval_sec
        FROM contest_rooms
-       WHERE status = 'LIVE' AND auto_draw = TRUE`
+       WHERE status = 'LIVE' AND auto_draw = TRUE AND claims_close_at IS NULL`
     );
 
     const now = Date.now();
