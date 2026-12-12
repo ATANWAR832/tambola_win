@@ -38,7 +38,7 @@ export default function LobbyView({
   onOpenWallet,
   addToast,
 }) {
-  const [filterStatus, setFilterStatus] = useState(null);
+  const [filterStatus, setFilterStatus] = useState('UPCOMING');
   const [filterPrice, setFilterPrice] = useState(null);
   const [buyQtyByRoom, setBuyQtyByRoom] = useState({});
   const [buyingRoomId, setBuyingRoomId] = useState(null);
@@ -64,7 +64,7 @@ export default function LobbyView({
   const roomPrices = [...new Set([...POOL_PRICES, ...rooms.map((room) => room.ticket_price)])].sort((a, b) => a - b);
   const filteredRooms = rooms.filter((room) => (
     (filterPrice === null || room.ticket_price === filterPrice)
-    && (filterStatus === null || room.status === filterStatus)
+    && room.status === filterStatus
   ));
 
   async function handleBuyTickets(room) {
@@ -136,7 +136,7 @@ export default function LobbyView({
             <button
               key={st}
               type="button"
-              onClick={() => setFilterStatus((current) => current === st ? null : st)}
+              onClick={() => setFilterStatus(st)}
               aria-pressed={filterStatus === st}
               className={`px-3 py-1.5 rounded-xl text-xs font-display font-extrabold transition ${
                 filterStatus === st
@@ -314,7 +314,7 @@ export default function LobbyView({
 
         {filteredRooms.length === 0 && (
           <div className="col-span-full glass-card rounded-3xl p-10 text-center text-sm font-semibold text-slate-500">
-            No contest rooms match this filter right now.
+            No {filterStatus.toLowerCase()} contests {filterPrice === null ? 'right now' : 'at this ticket price'}.
           </div>
         )}
       </div>
