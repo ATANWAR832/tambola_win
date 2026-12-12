@@ -74,4 +74,4 @@ New players finish their profile after choosing a Google account. Existing playe
 ## Seeded Local Development Accounts
 
 - **Demo Player (`/`):** `player@tambolawin.com` / `Player@123` (Referral code: `TWP4821`)
-- **Admin Panel (`/admin`):** Open `http://localhost:5173/admin` (or click `Admin` in the footer). Credentials are configured via `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `server/.env`.
+- Open the **Admin Panel** directly at `http://localhost:5173/admin`. Credentials are configured via `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `server/.env`.

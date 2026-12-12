@@ -281,11 +281,7 @@ export default function App() {
 
       <FloatingSupport settings={publicSettings} />
 
-      <Footer
-        onOpenAdmin={() => {
-          navigateView(admin ? 'admin-dashboard' : 'admin-login');
-        }}
-      />
+      <Footer />
     </div>
   );
 }
