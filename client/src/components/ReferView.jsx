@@ -26,14 +26,14 @@ export default function ReferView({ user, currency, addToast }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase">
-              REFER &amp; EARN CASH
+              REFER &amp; EARN · UPCOMING REWARD
             </span>
             <h1 className="font-display font-black text-2xl text-slate-900 mt-2">
-              Earn {formatMoney(bonusEach, currency)} Instant Bonus per Friend!
+              Earn a 5% lifetime commission
             </h1>
             <p className="text-xs text-slate-600 mt-1">
-              Share your code below. Both you and your friend get{' '}
-              {formatMoney(bonusEach, currency)} credited to Deposit Balance upon signup!
+              Once this offer starts, you’ll earn 5% on every ticket your referrals buy, from their first ticket
+              to every future purchase. We’ll credit the commission to your deposit balance.
             </p>
           </div>
         </div>
@@ -69,7 +69,7 @@ export default function ReferView({ user, currency, addToast }) {
             </div>
             <div className="p-4 rounded-2xl bg-white border border-slate-200">
               <div className="text-[10px] font-extrabold text-slate-500 uppercase">
-                Referral Bonus Earned
+                Signup bonuses earned
               </div>
               <div className="font-display font-black text-2xl text-emerald-700 mt-1">
                 {formatMoney(referrals.length * bonusEach, currency)}
@@ -81,7 +81,7 @@ export default function ReferView({ user, currency, addToast }) {
             <h3 className="font-display font-bold text-sm text-slate-800">Referred Players</h3>
             {referrals.length === 0 ? (
               <div className="p-4 rounded-2xl bg-slate-50 text-xs text-slate-500 text-center">
-                No referrals yet. Share {user.referral_code} to earn instant rewards!
+                No referrals yet. Share {user.referral_code} with friends so they can use it when they sign up.
               </div>
             ) : (
               referrals.map((r) => (
