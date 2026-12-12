@@ -38,7 +38,7 @@ export default function LobbyView({
   onOpenWallet,
   addToast,
 }) {
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState(null);
   const [filterPrice, setFilterPrice] = useState(null);
   const [buyQtyByRoom, setBuyQtyByRoom] = useState({});
   const [buyingRoomId, setBuyingRoomId] = useState(null);
@@ -64,7 +64,7 @@ export default function LobbyView({
   const roomPrices = [...new Set([...POOL_PRICES, ...rooms.map((room) => room.ticket_price)])].sort((a, b) => a - b);
   const filteredRooms = rooms.filter((room) => (
     (filterPrice === null || room.ticket_price === filterPrice)
-    && (filterStatus === 'ALL' || room.status === filterStatus)
+    && (filterStatus === null || room.status === filterStatus)
   ));
 
   async function handleBuyTickets(room) {
@@ -132,11 +132,11 @@ export default function LobbyView({
           ))}
         </div>
         <div role="group" aria-label="Contest status" className="flex items-center gap-1.5 flex-wrap">
-          {['ALL', 'LIVE', 'UPCOMING', 'COMPLETED'].map((st) => (
+          {['UPCOMING', 'LIVE', 'COMPLETED'].map((st) => (
             <button
               key={st}
               type="button"
-              onClick={() => setFilterStatus(st)}
+              onClick={() => setFilterStatus((current) => current === st ? null : st)}
               aria-pressed={filterStatus === st}
               className={`px-3 py-1.5 rounded-xl text-xs font-display font-extrabold transition ${
                 filterStatus === st
@@ -144,7 +144,7 @@ export default function LobbyView({
                   : 'bg-white border border-emerald-200 text-slate-700 hover:bg-emerald-50'
               }`}
             >
-              {st === 'ALL' ? 'All statuses' : st[0] + st.slice(1).toLowerCase()}
+              {st[0] + st.slice(1).toLowerCase()}
             </button>
           ))}
         </div>
