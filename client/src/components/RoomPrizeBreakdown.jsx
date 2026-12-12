@@ -20,9 +20,9 @@ export default function RoomPrizeBreakdown({ room, claims, currency, claimsClose
     <section aria-labelledby="room-prizes-heading" className="glass-card space-y-4 rounded-3xl p-4 sm:p-6">
       <div>
         <h3 id="room-prizes-heading" className="font-display text-lg font-black text-slate-900">Prize breakdown</h3>
-        {room.dynamic_prizes && (
+        {(room.dynamic_prizes || cancelled) && (
           <p className="mt-1 text-xs text-slate-600">
-            {cancelled ? 'Ticket payments were refunded to their original wallet balances.'
+            {cancelled ? 'The draw was cancelled. All ticket payments were refunded to player wallets.'
               : room.finalized_at ? 'Prize amounts are final. The first valid claim processed by the server wins each pattern.'
               : 'Prize amounts grow as tickets sell and lock when the draw starts.'}
           </p>

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { pool, withTransaction } from '../db/pool.js';
-import { TIER_DEFAULTS } from '../utils/tambola.js';
+import { minimumTicketsToStart, TIER_DEFAULTS } from '../utils/tambola.js';
 import { calculateRoomFinance } from './roomFinance.js';
 
 const AUTOMATION_KEY = 'contest_room_automation';
@@ -36,7 +36,7 @@ export async function createContestRoom(
         draw_interval_sec, auto_draw, JSON.stringify(prizes_config), automatic,
       ]
     );
-    if (room) return room;
+    if (room) return { ...room, min_tickets_to_start: minimumTicketsToStart(room.max_tickets) };
   }
   throw new Error('Could not assign an unused contest room code.');
 }

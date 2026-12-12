@@ -1,3 +1,5 @@
+import { minimumTicketsToStart } from '../utils/tambola.js';
+
 const PRIZES = [
   ['FULL_HOUSE', '1st Full House', 20],
   ['SECOND_FULL_HOUSE', '2nd Full House', 12],
@@ -47,27 +49,57 @@ export function roomFinanceSummary(room, paid = room.prizes_paid || 0) {
     unclaimed_prizes: room.status === 'COMPLETED' ? remaining : 0,
     finalized_at: room.finalized_at,
     claims_close_at: room.claims_close_at,
+    min_tickets_to_start: minimumTicketsToStart(room.max_tickets),
     sales_open: room.dynamic_prizes && room.status === 'UPCOMING' && room.starts_at.getTime() > Date.now(),
   };
 }
 
 // The caller must hold the room row lock. A refund is linked to each original debit.
 export async function cancelRoom(client, room) {
+  const claims = await client.query('SELECT 1 FROM prize_claims WHERE room_id = $1 LIMIT 1', [room.id]);
+  if (claims.rowCount) {
+    throw Object.assign(new Error('This draw has paid prizes and cannot be cancelled.'), { status: 409 });
+  }
+  // Older purchases identify the room by code and may predate wallet splits.
+  const { rows: debits } = await client.query(
+    `SELECT id, user_id, amount, deposit_amount, winning_amount FROM wallet_transactions
+     WHERE txn_type = 'TICKET_BUY' AND status = 'COMPLETED'
+       AND (room_id = $1 OR (room_id IS NULL AND reference_code = $2))`,
+    [room.id, room.dynamic_prizes ? null : room.room_code]
+  );
+  const { rows: owners } = await client.query(
+    'SELECT user_id, COUNT(*)::int AS quantity FROM tickets WHERE room_id = $1 GROUP BY user_id',
+    [room.id]
+  );
+  const owed = new Map(owners.map(({ user_id, quantity }) => [user_id, quantity * toPaise(room.ticket_price)]));
+  let total = 0;
+  for (const debit of debits) {
+    const amount = toPaise(debit.amount);
+    const deposit = toPaise(debit.deposit_amount ?? debit.amount);
+    const winnings = toPaise(debit.winning_amount ?? 0);
+    if (deposit < 0 || winnings < 0 || deposit + winnings !== amount) {
+      throw Object.assign(new Error('Invalid wallet split for a ticket purchase.'), { status: 409 });
+    }
+    total += amount;
+    owed.set(debit.user_id, (owed.get(debit.user_id) || 0) - amount);
+  }
+  if ([...owed.values()].some((amount) => amount !== 0) || total !== room.tickets_sold * toPaise(room.ticket_price)
+    || (room.dynamic_prizes && total !== toPaise(room.total_collection))) {
+    throw Object.assign(new Error('Purchase records do not match the room tickets.'), { status: 409 });
+  }
   // Two rooms may refund the same users at once. Lock wallets in user ID order.
   await client.query(
-    `SELECT id FROM users
-     WHERE id IN (SELECT user_id FROM wallet_transactions WHERE room_id = $1 AND txn_type = 'TICKET_BUY')
-     ORDER BY id FOR NO KEY UPDATE`,
-    [room.id]
+    'SELECT id FROM users WHERE id = ANY($1::int[]) ORDER BY id FOR NO KEY UPDATE',
+    [[...owed.keys()]]
   );
   await client.query(
     `WITH refunds AS (
        INSERT INTO wallet_transactions (user_id, room_id, txn_type, amount, reference_code, status,
                                         deposit_amount, winning_amount, merchant_commission, refunded_transaction_id)
-       SELECT user_id, room_id, 'TICKET_REFUND', amount, reference_code, 'COMPLETED',
-              deposit_amount, winning_amount, merchant_commission, id
+       SELECT user_id, $1, 'TICKET_REFUND', amount, reference_code, 'COMPLETED',
+              COALESCE(deposit_amount, amount), COALESCE(winning_amount, 0), merchant_commission, id
        FROM wallet_transactions
-       WHERE room_id = $1 AND txn_type = 'TICKET_BUY' AND status = 'COMPLETED'
+       WHERE id = ANY($2::int[])
        ON CONFLICT (refunded_transaction_id) DO NOTHING
        RETURNING user_id, deposit_amount, winning_amount
      ), totals AS (
@@ -77,15 +109,15 @@ export async function cancelRoom(client, room) {
      UPDATE users u SET deposit_balance = u.deposit_balance + totals.deposit,
                         winning_balance = u.winning_balance + totals.winning
      FROM totals WHERE u.id = totals.user_id`,
-    [room.id]
+    [room.id, debits.map((debit) => debit.id)]
   );
   const { prizes_config } = calculateRoomFinance(room.ticket_price, 0);
   const { rows: [cancelled] } = await client.query(
-    `UPDATE contest_rooms SET status = 'CANCELLED', refunded_amount = total_collection,
+    `UPDATE contest_rooms SET status = 'CANCELLED', refunded_amount = $3,
                               merchant_commission = 0, prize_pool = 0, prizes_config = $2::jsonb,
                               finalized_at = COALESCE(finalized_at, NOW()), claims_close_at = NULL
      WHERE id = $1 RETURNING *`,
-    [room.id, JSON.stringify(prizes_config)]
+    [room.id, JSON.stringify(prizes_config), total / 100]
   );
   return cancelled;
 }

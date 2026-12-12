@@ -62,11 +62,12 @@ New players finish their profile after choosing a Google account. Existing playe
 
 ## Contest Finance
 
+- Every room needs at least 50% of its ticket capacity sold before play can start. For example, 300 of 600 tickets or 6 of 11 qualify. Admins can start a qualifying draw early. At the scheduled start, an undersold room is cancelled and each purchase is refunded in full, including the commission share.
 - Ticket sales close when the draw starts. The server allocates 30% of paid sales to merchant commission and 70% to the eight prizes, then locks prize amounts for the draw. Amounts are rounded in paise, with leftover paise assigned by largest fractional share in pattern order.
 - The first valid claim processed under the room's database lock wins. Each pattern and each player can receive one prize per room. Claims close 60 seconds after the final ball or as soon as all funded prizes are claimed.
 - Admins can cancel a room before any prize is paid. The system reverses its commission and restores each purchase to its original deposit and winning balances. After the claim window, unclaimed amounts are reported separately and remain unallocated to winners or commission.
 - **Admin → Contest Finance** shows the ticket ledger, internal merchant commission, wallet payouts, refunds, and room totals. Commission is accrued in the ledger. The app has no external merchant settlement integration.
-- The new rules apply to new rooms and empty upcoming rooms. Existing funded or started rooms retain their recorded prize terms and payout history. New ticket sales are closed for those legacy rooms because their historical debits lack the wallet split required for exact refunds.
+- Legacy rooms retain their recorded prize terms and payout history. Sales remain closed for these rooms. For verified purchases without a recorded wallet split, the full refund goes to the deposit balance. If purchases do not match the tickets held by each player, the refund transaction rolls back for review.
 
 ## Seeded Local Development Accounts
 

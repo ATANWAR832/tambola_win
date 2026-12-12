@@ -12,6 +12,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
 import { seedDatabase } from '../src/db/seed.js';
+import { processScheduledStart } from '../src/services/drawEngine.js';
 import { isValidTambolaGrid } from '../src/utils/tambola.js';
 import { hashPassword } from '../src/utils/crypto.js';
 
@@ -173,10 +174,11 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const update = await apiJson(`/api/admin/rooms/${createdRoomId}`, {
       method: 'PATCH',
       token: adminToken,
-      body: { title: 'Renamed E2E Contest', max_tickets: 200, starts_in_mins: 15 },
+      body: { title: 'Renamed E2E Contest', max_tickets: 11, starts_in_mins: 15 },
     });
     assert.equal(update.status, 200);
-    assert.equal(update.data.room.max_tickets, 200);
+    assert.equal(update.data.room.max_tickets, 11);
+    assert.equal(update.data.room.min_tickets_to_start, 6);
     assert.ok(new Date(update.data.room.starts_at).getTime() > Date.now() + 14 * 60_000);
     assert.equal(Number(update.data.room.prize_pool), 0);
     const lobby = await apiJson('/api/rooms');
@@ -203,11 +205,19 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(isValidTambolaGrid(ticket.grid), true);
     assert.equal(buy.data.balances.deposit_balance, 500);
 
-    const start = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
-      method: 'POST',
-      token: adminToken,
-      body: { action: 'START' },
+    const action = (action) => apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
+      method: 'POST', token: adminToken, body: { action },
     });
+    const buyMore = (quantity) => apiJson(`/api/rooms/${createdRoomId}/buy`, {
+      method: 'POST', token: playerToken, body: { quantity },
+    });
+    assert.equal((await buyMore(4)).data.room.tickets_sold, 5);
+    const early = await action('START');
+    assert.equal(early.status, 409);
+    assert.match(early.data.error, /6 tickets .*50%/);
+    assert.equal((await action('CALL_NEXT')).status, 409);
+    assert.equal((await buyMore(1)).data.room.tickets_sold, 6);
+    const start = await action('START');
     assert.equal(start.data.room.status, 'LIVE');
     assert.ok(start.data.room.finalized_at);
     const liveReschedule = await apiJson(`/api/admin/rooms/${createdRoomId}`, {
@@ -252,7 +262,7 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       body: { ticket_id: ticket.id, prize_key: 'TOP_LINE' },
     });
     assert.equal(validClaim.status, 201);
-    assert.equal(validClaim.data.claim.payout_amount, 3.5);
+    assert.equal(validClaim.data.claim.payout_amount, 21);
     assert.ok(validClaim.data.balances.winning_balance > 0);
     const repeatWinner = await apiJson(`/api/rooms/${createdRoomId}/claim`, {
       method: 'POST',
@@ -298,7 +308,7 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(demo.status, 200);
     const demoToken = demo.data.token;
     const created = await apiJson('/api/admin/rooms', {
-      method: 'POST', token: adminToken, body: { title: 'Concurrent claims fixture', ticket_price: 100, auto_draw: false },
+      method: 'POST', token: adminToken, body: { title: 'Concurrent claims fixture', ticket_price: 40, max_tickets: 10, auto_draw: false },
     });
     assert.equal(created.status, 201);
     const roomId = created.data.room.id;
@@ -308,12 +318,12 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       await pool.query('DELETE FROM wallet_transactions WHERE room_id = $1', [roomId]);
       await pool.query('DELETE FROM contest_rooms WHERE id = $1', [roomId]);
     });
-    const buy = (token) => apiJson(`/api/rooms/${roomId}/buy`, { method: 'POST', token, body: { quantity: 1 } });
+    const buy = (token, quantity) => apiJson(`/api/rooms/${roomId}/buy`, { method: 'POST', token, body: { quantity } });
     const action = (action) => apiJson(`/api/admin/rooms/${roomId}/action`, { method: 'POST', token: adminToken, body: { action } });
     const players = [playerToken, demoToken];
-    const buys = await Promise.all(players.map(buy));
+    const buys = await Promise.all([buy(playerToken, 2), buy(demoToken, 3)]);
     assert.deepEqual(buys.map((response) => response.status), [201, 201]);
-    assert.equal((await action('START')).status, 200);
+    assert.equal((await action('START')).data.room.status, 'LIVE');
     assert.equal((await action('COMPLETE')).status, 409);
     const tickets = buys.map((purchase) => purchase.data.tickets[0]);
     const missing = Array.from({ length: 90 }, (_, i) => i + 1)
@@ -341,6 +351,87 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(room.data.room.unclaimed_prizes, 126);
     const { rows } = await pool.query("SELECT prize_claim_id FROM wallet_transactions WHERE room_id = $1 AND txn_type = 'PRIZE_WIN'", [roomId]);
     assert.deepEqual(rows, [{ prize_claim_id: room.data.claims[0].id }]);
+  });
+
+  it('checks the 50% threshold at the deadline and refunds each undersold purchase exactly once', async (t) => {
+    const demo = await apiJson('/api/auth/login', {
+      method: 'POST', body: { email: 'player@tambolawin.com', password: 'Player@123' },
+    });
+    const { token, user } = demo.data;
+    const ids = [];
+    t.after(async () => {
+      await pool.query('DELETE FROM wallet_transactions WHERE room_id = ANY($1::int[])', [ids]);
+      await pool.query('DELETE FROM contest_rooms WHERE id = ANY($1::int[])', [ids]);
+      await pool.query('UPDATE users SET deposit_balance = $1, winning_balance = $2 WHERE id = $3',
+        [user.deposit_balance, user.winning_balance, user.id]);
+    });
+    const create = async (tier) => {
+      const { data: { room } } = await apiJson('/api/admin/rooms', {
+        method: 'POST', token: adminToken, body: { title: 'Deadline test', tier, ticket_price: 10, max_tickets: 10 },
+      });
+      ids.push(room.id);
+      return room.id;
+    };
+    const buy = (id, token, quantity) => apiJson(`/api/rooms/${id}/buy`, { method: 'POST', token, body: { quantity } });
+    const read = async (id) => (await apiJson(`/api/rooms/${id}`, { token })).data.room;
+    const wallet = async (token) => (await apiJson('/api/wallet', { token })).data.balances;
+    const low = await create('GOLD');
+    const half = await create('DIAMOND');
+    const empty = await create('MEGA_JACKPOT');
+    assert.equal((await buy(half, token, 5)).status, 201);
+    await pool.query('UPDATE users SET deposit_balance = 15 WHERE id = $1', [user.id]);
+    const before = await Promise.all([wallet(token), wallet(playerToken)]);
+    assert.equal((await buy(low, token, 2)).status, 201);
+    assert.equal((await buy(low, token, 1)).status, 201);
+    assert.equal((await buy(low, playerToken, 1)).status, 201);
+    await Promise.all(ids.map(processScheduledStart));
+    assert.equal((await read(low)).sales_open, true);
+    assert.equal((await read(half)).status, 'UPCOMING');
+
+    await pool.query("UPDATE contest_rooms SET starts_at = NOW() - INTERVAL '1 second' WHERE id = ANY($1::int[])", [ids]);
+    await Promise.all([...ids, low, low].map(processScheduledStart));
+    const cancelled = await read(low);
+    assert.equal(cancelled.status, 'CANCELLED');
+    assert.equal(cancelled.refunded_amount, 40);
+    assert.equal(cancelled.prize_pool, 0);
+    assert.equal(cancelled.merchant_commission, 0);
+    assert.deepEqual(cancelled.called_numbers, []);
+    assert.equal((await buy(low, token, 1)).status, 409);
+    assert.deepEqual(await Promise.all([wallet(token), wallet(playerToken)]), before);
+    const refunds = await pool.query("SELECT id FROM wallet_transactions WHERE room_id = $1 AND txn_type = 'TICKET_REFUND'", [low]);
+    assert.equal(refunds.rowCount, 3);
+    assert.equal((await read(empty)).status, 'CANCELLED');
+    const live = await read(half);
+    assert.equal(live.status, 'LIVE');
+    assert.ok(live.finalized_at);
+    assert.equal(live.sales_open, false);
+    assert.equal(live.prize_pool, 35);
+  });
+
+  it('refunds verified legacy purchases without a wallet split to the deposit balance', async (t) => {
+    const { data: { room } } = await apiJson('/api/admin/rooms', {
+      method: 'POST', token: adminToken, body: { title: 'Legacy refund', ticket_price: 10 },
+    });
+    const before = (await apiJson('/api/wallet', { token: playerToken })).data.balances;
+    t.after(async () => {
+      await pool.query('DELETE FROM wallet_transactions WHERE reference_code = $1', [room.room_code]);
+      await pool.query('DELETE FROM contest_rooms WHERE id = $1', [room.id]);
+    });
+    const buy = await apiJson(`/api/rooms/${room.id}/buy`, { method: 'POST', token: playerToken, body: { quantity: 1 } });
+    assert.equal(buy.status, 201);
+    await pool.query(`UPDATE wallet_transactions SET room_id = NULL, winning_amount = NULL, deposit_amount = NULL,
+      merchant_commission = NULL WHERE room_id = $1`, [room.id]);
+    await pool.query(`UPDATE contest_rooms SET dynamic_prizes = FALSE, total_collection = 0, merchant_commission = 0,
+      starts_at = NOW() - INTERVAL '1 second' WHERE id = $1`, [room.id]);
+    for (const action of ['CALL_NEXT', 'START', 'RESET']) {
+      const res = await apiJson(`/api/admin/rooms/${room.id}/action`, { method: 'POST', token: adminToken, body: { action } });
+      assert.equal(res.status, 409);
+    }
+    await processScheduledStart(room.id);
+    const result = await apiJson(`/api/rooms/${room.id}`, { token: playerToken });
+    assert.equal(result.data.room.status, 'CANCELLED');
+    assert.equal(result.data.room.refunded_amount, 10);
+    assert.deepEqual((await apiJson('/api/wallet', { token: playerToken })).data.balances, before);
   });
 
   it('refunds both wallet balances once and excludes failed or repeated purchases from room totals', async (t) => {

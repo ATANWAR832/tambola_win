@@ -27,6 +27,10 @@ export const TIER_DEFAULTS = {
   MEGA_JACKPOT: { label: 'Mega Jackpot 5Cr', defaultPrice: 1000, defaultMaxTickets: 600 },
 };
 
+export function minimumTicketsToStart(capacity) {
+  return Math.ceil(capacity / 2);
+}
+
 /**
  * Return inclusive [min, max] bounds for a 0-indexed Tambola column (0..8).
  */

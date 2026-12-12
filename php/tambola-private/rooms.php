@@ -96,6 +96,11 @@ function salesOpen(array $room): bool
     return $room['status'] === 'UPCOMING' && (bool) $room['dynamic_prizes'] && roomTime($room['starts_at']) > microtime(true);
 }
 
+function minimumTicketsToStart(int $capacity): int
+{
+    return intdiv($capacity + 1, 2);
+}
+
 function roomView(array $room, array $claims = []): array
 {
     $counts = [];
@@ -106,6 +111,7 @@ function roomView(array $room, array $claims = []): array
         $paid += paise($claim['payout_amount']);
     }
     $room['sales_open'] = salesOpen($room);
+    $room['min_tickets_to_start'] = minimumTicketsToStart((int) $room['max_tickets']);
     $pool = paise($room['prize_pool']);
     $room['prizes_paid'] = $paid / 100;
     $room['pending_prizes'] = terminalRoom($room) ? 0 : max(0, $pool - $paid) / 100;

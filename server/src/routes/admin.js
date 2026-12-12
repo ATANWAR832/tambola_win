@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { pool, withTransaction } from '../db/pool.js';
 import { requireAdminAuth } from '../middleware/auth.js';
 import { signToken, verifyPassword } from '../utils/crypto.js';
-import { buildPrizesConfig, TIER_DEFAULTS } from '../utils/tambola.js';
+import { buildPrizesConfig, minimumTicketsToStart, TIER_DEFAULTS } from '../utils/tambola.js';
 import { broadcastRoomEvent, callNextBallForRoom } from '../services/drawEngine.js';
 import { createContestRoom, getRoomAutomation, setRoomAutomation } from '../services/contestRooms.js';
 import { cancelRoom, roomFinanceSummary, toPaise } from '../services/roomFinance.js';
@@ -221,6 +221,9 @@ router.patch('/rooms/:id', async (req, res) => {
       if (capacity !== null && (['COMPLETED', 'CANCELLED'].includes(room.status) || capacity < room.tickets_sold)) {
         return { error: 'Capacity must cover all tickets sold and the contest must still be open.', status: 409 };
       }
+      if (capacity !== null && room.status === 'UPCOMING' && room.starts_at.getTime() <= Date.now()) {
+        return { error: 'The scheduled start time has passed.', status: 409 };
+      }
       if (delay !== null && (room.status !== 'UPCOMING' || room.starts_at.getTime() <= Date.now())) {
         return { error: 'Start time can only be changed before the contest begins.', status: 409 };
       }
@@ -240,11 +243,12 @@ router.patch('/rooms/:id', async (req, res) => {
          RETURNING *`,
         [roomId, cleanTitle || null, capacity, delay, prizes ? JSON.stringify(prizes) : null, prizePool ?? null]
       );
+      updated.min_tickets_to_start = minimumTicketsToStart(updated.max_tickets);
       return { room: updated, prizesChanged: Boolean(prizes) };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    const { title: nextTitle, max_tickets: nextCapacity, starts_at, prize_pool, prizes_config } = result.room;
-    const updates = { title: nextTitle, max_tickets: nextCapacity, starts_at, prize_pool: Number(prize_pool) };
+    const { title: nextTitle, max_tickets: nextCapacity, min_tickets_to_start, starts_at, prize_pool, prizes_config } = result.room;
+    const updates = { title: nextTitle, max_tickets: nextCapacity, min_tickets_to_start, starts_at, prize_pool: Number(prize_pool) };
     if (result.prizesChanged) {
       updates.prizes_config = prizes_config.map((prize) => ({ ...prize, claimed_count: 0 }));
     }
@@ -282,30 +286,21 @@ router.post('/rooms/:id/action', async (req, res) => {
       if ((action === 'CANCEL' && room.status === 'CANCELLED') || (action === 'COMPLETE' && room.status === 'COMPLETED')) return { room };
       if (['COMPLETED', 'CANCELLED'].includes(room.status)) return { status: 409, error: 'This contest is already closed.' };
 
-      if (action === 'CANCEL' || action === 'RESET') {
-        const { rowCount } = await client.query('SELECT 1 FROM prize_claims WHERE room_id = $1 LIMIT 1', [roomId]);
-        if (rowCount > 0) return { status: 409, error: 'This draw has paid prizes and cannot be cancelled or reset.' };
-        if (action === 'CANCEL') {
-          if (!room.dynamic_prizes && room.tickets_sold > 0) {
-            return { status: 409, error: 'This legacy room has no refundable purchase records.' };
-          }
-          return { room: await cancelRoom(client, room) };
-        }
-        if (room.dynamic_prizes || room.tickets_sold > 0) return { status: 409, error: 'Create a new room to run another draw.' };
-        await client.query("UPDATE tickets SET daubed_numbers = '[]'::jsonb WHERE room_id = $1", [roomId]);
-        const { rows: [reset] } = await client.query(
-          "UPDATE contest_rooms SET called_numbers = '[]'::jsonb, current_ball = NULL, status = 'LIVE' WHERE id = $1 RETURNING *", [roomId]
-        );
-        return { room: reset };
-      }
+      if (action === 'RESET') return { status: 409, error: 'Create a new room to run another draw.' };
+      if (action === 'CANCEL') return { room: await cancelRoom(client, room) };
 
+      if (action === 'COMPLETE' && room.status === 'UPCOMING') return { status: 409, error: 'The draw has not started yet.' };
       if (action === 'COMPLETE' && room.dynamic_prizes && (!room.claims_close_at || room.claims_close_at.getTime() > Date.now())) {
         return { status: 409, error: 'The draw and its final claim window must finish before closing the room.' };
       }
       if (action === 'PAUSE' && room.status !== 'LIVE') return { status: 409, error: 'Only a live room can be paused.' };
       if (action === 'RESUME' && room.status !== 'PAUSED') return { status: 409, error: 'Only a paused room can be resumed.' };
-      if (action === 'START' && room.status === 'UPCOMING' && room.dynamic_prizes && room.tickets_sold === 0) {
-        return { status: 409, error: 'At least one ticket must be sold before starting the draw.' };
+      if (action === 'START') {
+        if (room.status !== 'UPCOMING') return { status: 409, error: 'Only an upcoming contest can be started.' };
+        const minimum = minimumTicketsToStart(room.max_tickets);
+        if (room.tickets_sold < minimum) {
+          return { status: 409, error: `Sell at least ${minimum} tickets (50% of capacity) before starting the draw.` };
+        }
       }
       const nextStatus = action === 'PAUSE' ? 'PAUSED' : action === 'COMPLETE' ? 'COMPLETED' : 'LIVE';
       const { rows: [updated] } = await client.query(

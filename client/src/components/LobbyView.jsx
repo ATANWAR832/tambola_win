@@ -54,6 +54,13 @@ export default function LobbyView({
     return () => window.clearInterval(timer);
   }, [onRefreshRooms]);
 
+  const refundedRooms = rooms.filter((room) => room.status === 'CANCELLED' && room.my_tickets_count > 0 && room.refunded_amount > 0).length;
+  useEffect(() => {
+    if (refundedRooms > 0) {
+      api.auth.me().then(({ user }) => onUpdateBalances(user)).catch(() => {});
+    }
+  }, [refundedRooms, onUpdateBalances]);
+
   const roomPrices = [...new Set([...POOL_PRICES, ...rooms.map((room) => room.ticket_price)])].sort((a, b) => a - b);
   const filteredRooms = rooms.filter((room) => (
     (filterPrice === null || room.ticket_price === filterPrice)
@@ -85,7 +92,7 @@ export default function LobbyView({
             Choose your ticket pool
           </h1>
           <p className="text-sm sm:text-base text-emerald-50">
-            Join scheduled live draws with auto-marked tickets. Each pool holds up to 600 tickets.
+            Each draw needs at least 50% of tickets sold. If sales fall short at the scheduled start, the draw is cancelled and all tickets are refunded.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -146,7 +153,7 @@ export default function LobbyView({
       {/* Contest Rooms Grid */}
       <div id="contest-rooms-grid" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredRooms.map((room) => {
-          const fillPct = Math.min(100, Math.round((room.tickets_sold / room.max_tickets) * 100));
+          const fillPct = Math.min(100, (room.tickets_sold / room.max_tickets) * 100);
           const qty = buyQtyByRoom[room.id] || 1;
           const totalCost = room.ticket_price * qty;
 
@@ -216,7 +223,7 @@ export default function LobbyView({
                     </span>
                     <span className="text-emerald-700">
                       {room.status === 'UPCOMING'
-                        ? `Starts in ${formatCountdown(room.starts_at, nowMs)}`
+                        ? `Scheduled in ${formatCountdown(room.starts_at, nowMs)}`
                         : room.status === 'LIVE'
                           ? `${room.called_numbers?.length || 0} / 90 Balls`
                           : 'Finished'}
@@ -228,6 +235,13 @@ export default function LobbyView({
                       style={{ width: `${fillPct}%` }}
                     />
                   </div>
+                  {room.status === 'UPCOMING' && (
+                    <p className="mt-1 text-[11px] font-semibold text-slate-600">
+                      {room.tickets_sold < room.min_tickets_to_start
+                        ? `${room.min_tickets_to_start - room.tickets_sold} more to reach the 50% minimum (${room.min_tickets_to_start} tickets)`
+                        : '50% minimum reached'}
+                    </p>
+                  )}
                 </div>
 
                 {/* Multi-Winner Prizes */}
@@ -248,7 +262,9 @@ export default function LobbyView({
                 {room.my_tickets_count > 0 && (
                   <div className="text-[11px] font-extrabold text-emerald-700 flex items-center gap-1.5">
                     <i className="fa-solid fa-ticket" />
-                    <span>You hold {room.my_tickets_count} ticket(s) in this room</span>
+                    <span>{room.status === 'CANCELLED' && room.refunded_amount > 0
+                      ? `Refunded ${room.my_tickets_count} ticket(s) to your wallet`
+                      : `You hold ${room.my_tickets_count} ticket(s) in this room`}</span>
                   </div>
                 )}
 

@@ -417,7 +417,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                   Automatic rooms
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Each room starts {roomAutomation.starts_in_mins} minutes after it is created.
+                  Each draw is scheduled {roomAutomation.starts_in_mins} minutes after room creation.
                   The next room is created when the current automatic room finishes.
                 </p>
                 <p className="text-xs font-semibold text-slate-700">
@@ -443,6 +443,9 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             <h2 className="sm:col-span-6 font-display text-sm font-black text-slate-900">
               Create Contest Pool
             </h2>
+            <p className="sm:col-span-6 text-xs text-slate-600">
+              All draws require 50% of tickets sold. At the scheduled start, rooms below the minimum are cancelled and players are refunded.
+            </p>
             <div className="sm:col-span-2">
               <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
                 Room Title *
@@ -600,6 +603,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                   {r.status === 'UPCOMING' && (
                     <p className="text-[11px] text-slate-600">
                       Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                      {' · '}Minimum {r.min_tickets_to_start} tickets (50%)
                     </p>
                   )}
                   {!['COMPLETED', 'CANCELLED'].includes(r.status) && (
@@ -638,7 +642,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 <div className="flex flex-wrap gap-1.5">
                   {['UPCOMING', 'PAUSED'].includes(r.status) && <button
                     type="button"
-                    disabled={r.dynamic_prizes && r.tickets_sold === 0}
+                    disabled={r.status === 'UPCOMING' && r.tickets_sold < r.min_tickets_to_start}
                     onClick={() => handleRoomAction(r.id, r.status === 'PAUSED' ? 'RESUME' : 'START')}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
                   >
@@ -658,7 +662,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                   >
                     Call Next Ball
                   </button>}
-                  {!r.dynamic_prizes && !['COMPLETED', 'CANCELLED'].includes(r.status) && <button
+                  {!r.dynamic_prizes && ['LIVE', 'PAUSED'].includes(r.status) && <button
                     type="button"
                     onClick={() => handleRoomAction(r.id, 'COMPLETE')}
                     className="px-3 py-1.5 rounded-xl bg-indigo-100 text-indigo-800 text-xs font-bold"

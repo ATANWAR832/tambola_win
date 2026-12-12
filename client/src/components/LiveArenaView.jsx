@@ -240,11 +240,16 @@ export default function LiveArenaView({
           id="live-prestart-banner"
           className="rounded-2xl p-4 bg-amber-500 text-slate-950 font-display font-black text-center text-sm sm:text-base shadow-lg"
         >
-          Draw begins automatically in{' '}
+          Draw scheduled in{' '}
           <span id="live-prestart-seconds" className="text-xl underline">
             {prestartSeconds}s
           </span>{' '}
           {salesOpen && ' · Ticket sales are open'}
+          <p className="mt-1 text-xs font-semibold">
+            {room.tickets_sold < room.min_tickets_to_start
+              ? `At least ${room.min_tickets_to_start} tickets (50%) must sell by the scheduled start or the draw will be cancelled and tickets refunded.`
+              : '50% ticket minimum reached.'}
+          </p>
         </div>
       )}
 

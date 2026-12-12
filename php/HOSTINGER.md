@@ -46,6 +46,8 @@ Room and lobby requests advance due draws. To keep the draw running when there a
 
 The command checks for due draws for up to 54 seconds and exits. Room updates, claims, and refunds use MariaDB row locks, so polling and cron can run together. The live room polls every 1.5 seconds while visible.
 
+All rooms require at least half their tickets sold to start. When a scheduled draw falls short, the next check cancels it and refunds each purchase. Run `php php/tests/room-start.php` from the source repository with a configured test database to check manual starts, scheduled starts, and refunds using temporary tables.
+
 ## Build the upload folder locally
 
 ```sh

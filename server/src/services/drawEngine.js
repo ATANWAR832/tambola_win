@@ -1,6 +1,7 @@
 import { pool, withTransaction } from '../db/pool.js';
-import { pickNextBall } from '../utils/tambola.js';
+import { minimumTicketsToStart, pickNextBall } from '../utils/tambola.js';
 import { ensureAutomaticRoom } from './contestRooms.js';
+import { cancelRoom } from './roomFinance.js';
 
 const roomSubscribers = new Map();
 const lastDrawTimestamp = new Map();
@@ -53,8 +54,7 @@ export async function callNextBallForRoom(roomId, force = false) {
     );
     if (rows.length === 0) return null;
     const room = rows[0];
-    const closed = ['COMPLETED', 'CANCELLED'].includes(room.status) || room.claims_close_at;
-    if (closed || (room.status !== 'LIVE' && (!force || room.dynamic_prizes))) {
+    if (room.status !== 'LIVE' || room.claims_close_at) {
       if (force) throw Object.assign(new Error('Only a live draw with balls remaining can call the next number.'), { status: 409 });
       return room;
     }
@@ -72,7 +72,7 @@ export async function callNextBallForRoom(roomId, force = false) {
 
     called.push(nextBall);
     const lastBall = called.length === 90;
-    const nextStatus = lastBall && !room.dynamic_prizes ? 'COMPLETED' : room.status === 'UPCOMING' ? 'LIVE' : room.status;
+    const nextStatus = lastBall && !room.dynamic_prizes ? 'COMPLETED' : room.status;
     const upd = await client.query(
       `UPDATE contest_rooms
        SET called_numbers = $1::jsonb, current_ball = $2, status = $3,
@@ -96,30 +96,51 @@ export async function callNextBallForRoom(roomId, force = false) {
   return updatedRoom;
 }
 
-/**
- * Background ticker that promotes due UPCOMING rooms to LIVE and auto-draws balls.
- */
+// Recheck the deadline and ticket count under the same lock used for purchases and admin actions.
+export async function processScheduledStart(roomId) {
+  const room = await withTransaction(async (client) => {
+    const { rows: [current] } = await client.query(
+      `SELECT * FROM contest_rooms
+       WHERE id = $1 AND status = 'UPCOMING' AND starts_at <= clock_timestamp() FOR UPDATE`,
+      [roomId]
+    );
+    if (!current) return null;
+    if (current.tickets_sold < minimumTicketsToStart(current.max_tickets)) {
+      return cancelRoom(client, current);
+    }
+    const { rows: [started] } = await client.query(
+      `UPDATE contest_rooms SET status = 'LIVE',
+         finalized_at = CASE WHEN dynamic_prizes THEN clock_timestamp() ELSE finalized_at END
+       WHERE id = $1 RETURNING *`,
+      [roomId]
+    );
+    return started;
+  });
+  if (!room) return;
+  if (room.status === 'LIVE') lastDrawTimestamp.set(String(room.id), Date.now());
+  broadcastRoomEvent(room.id, 'room_status', {
+    roomId: room.id,
+    status: room.status,
+    current_ball: room.current_ball,
+    called_numbers: room.called_numbers,
+    finalized_at: room.finalized_at,
+    sales_open: false,
+  });
+}
+
 async function runEngineTick() {
   if (tickInFlight) return;
   tickInFlight = true;
   try {
-    const promoted = await pool.query(
-      `UPDATE contest_rooms
-       SET status = CASE WHEN dynamic_prizes AND tickets_sold = 0 THEN 'CANCELLED' ELSE 'LIVE' END,
-           finalized_at = CASE WHEN dynamic_prizes THEN clock_timestamp() ELSE finalized_at END
-       WHERE status = 'UPCOMING' AND starts_at <= NOW()
-       RETURNING id, status, starts_at, called_numbers, current_ball, finalized_at`
+    const { rows: dueRooms } = await pool.query(
+      "SELECT id FROM contest_rooms WHERE status = 'UPCOMING' AND starts_at <= NOW() ORDER BY id"
     );
-    for (const room of promoted.rows) {
-      lastDrawTimestamp.set(String(room.id), Date.now());
-      broadcastRoomEvent(room.id, 'room_status', {
-        roomId: room.id,
-        status: room.status,
-        current_ball: room.current_ball,
-        called_numbers: room.called_numbers,
-        finalized_at: room.finalized_at,
-        sales_open: false,
-      });
+    for (const room of dueRooms) {
+      try {
+        await processScheduledStart(room.id);
+      } catch (err) {
+        console.error(`Scheduled start failed for room ${room.id}:`, err.message);
+      }
     }
 
     const { rows: closedRooms } = await pool.query(
