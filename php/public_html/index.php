@@ -19,8 +19,18 @@ if ($path === '/api' || str_starts_with($path, '/api/')) {
         respond(['error' => $error->getMessage()] + $error->details, $error->status);
     } catch (PDOException $error) {
         if (duplicate($error)) respond(['error' => 'This operation was already recorded.'], 409);
-        error_log('Tambola database operation failed: SQLSTATE ' . $error->getCode());
-        respond(['error' => 'The database is temporarily unavailable.'], 503);
+        $requestId = bin2hex(random_bytes(6));
+        $state = (string) ($error->errorInfo[0] ?? $error->getCode());
+        $driverCode = (int) ($error->errorInfo[1] ?? $error->getCode());
+        // Never log request bodies, query strings, SQL or driver messages with user data.
+        $route = preg_match('~^/api/admin/(overview|rooms|users|finance|support|settings|contest-finance|room-transactions)$~D', $path)
+            ? $path : 'other';
+        error_log(sprintf('Tambola database operation failed: SQLSTATE %s driver=%d ref=%s route=%s location=%s:%d',
+            $state, $driverCode, $requestId, $route, basename($error->getFile()), $error->getLine()));
+        $temporary = str_starts_with($state, '08') ||
+            in_array($driverCode, [1040, 1203, 1205, 1213, 2002, 2003, 2006, 2013], true);
+        respond(['error' => 'The database is temporarily unavailable.', 'request_id' => $requestId,
+            'retryable' => $method === 'GET' && $temporary], 503);
     } catch (Throwable $error) {
         error_log('Tambola request failed: ' . $error::class . ' at ' . basename($error->getFile()) . ':' . $error->getLine());
         respond(['error' => 'Unable to complete this request.'], 500);

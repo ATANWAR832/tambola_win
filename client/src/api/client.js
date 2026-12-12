@@ -34,14 +34,17 @@ async function request(path, { method = 'GET', body, token } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
+  if (res.ok && data === null && method === 'GET' && path.startsWith('/api/admin/')) {
+    throw new Error('The server returned an invalid dashboard response.');
+  }
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
-    err.data = data;
+    err.data = data || {};
     throw err;
   }
-  return data;
+  return data ?? {};
 }
 
 export const api = {

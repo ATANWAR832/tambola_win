@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
+import { createAdminRefresh } from '../utils/adminRefresh.js';
 import PaymentGatewayForm from './PaymentGatewayForm.jsx';
 import ContestFinance from './ContestFinance.jsx';
 
@@ -55,33 +56,37 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   const [supportFilter, setSupportFilter] = useState('ALL');
   const [replyDrafts, setReplyDrafts] = useState({});
 
-  async function loadAll() {
-    try {
-      const [ov, rm, us, fin, sup, cfg] = await Promise.all([
-        api.admin.overview(),
-        api.admin.getRooms(),
-        api.admin.getUsers(),
-        api.admin.getFinance(),
-        api.admin.getSupport(),
-        api.admin.getSettings(),
-      ]);
-      setStats(ov.stats);
-      setRooms(rm.rooms);
-      setRoomAutomation(rm.automation);
-      setUsers(us.users);
-      setMerchants(fin.merchants);
-      setSelectedMerchants(fin.selected_merchants || {});
-      setTransactions(fin.transactions);
-      setSupportTickets(sup.tickets);
-      setSettings(cfg.settings);
-    } catch (err) {
-      addToast(err.message, 'error');
-    }
-  }
+  const [refreshing, setRefreshing] = useState(false);
+  const [sections, setSections] = useState({});
+  const [loadAll] = useState(() => createAdminRefresh({
+    overview: async () => setStats((await api.admin.overview()).stats),
+    rooms: async () => {
+      const result = await api.admin.getRooms();
+      setRooms(result.rooms);
+      setRoomAutomation(result.automation);
+    },
+    users: async () => setUsers((await api.admin.getUsers()).users),
+    support: async () => setSupportTickets((await api.admin.getSupport()).tickets),
+    finance: async () => {
+      const result = await api.admin.getFinance();
+      setMerchants(result.merchants);
+      setSelectedMerchants(result.selected_merchants || {});
+      setTransactions(result.transactions);
+    },
+    settings: async () => setSettings((await api.admin.getSettings()).settings),
+  }, {
+    onBusy: setRefreshing,
+    onResult(key, error) {
+      setSections((current) => {
+        if (!error && current[key]?.ready && !current[key].error) return current;
+        return { ...current, [key]: { ready: !error || current[key]?.ready, error } };
+      });
+    },
+  }));
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    loadAll('manual');
+  }, [loadAll]);
 
   useEffect(() => {
     if (!editingMerchant || activeTab !== 'finance') return;
@@ -96,27 +101,15 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     let active = true;
     let timer;
     async function refreshRooms() {
-      try {
-        const [{ rooms: currentRooms, automation }, { stats: currentStats }] = await Promise.all([
-          api.admin.getRooms(), api.admin.overview(),
-        ]);
-        if (active) {
-          setRooms(currentRooms);
-          setRoomAutomation(automation);
-          setStats(currentStats);
-        }
-      } catch {
-        // Keep showing the most recent room list while the API reconnects.
-      } finally {
-        if (active) timer = window.setTimeout(refreshRooms, 5000);
-      }
+      await loadAll('poll');
+      if (active) timer = window.setTimeout(refreshRooms, 5000);
     }
     timer = window.setTimeout(refreshRooms, 5000);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [activeTab]);
+  }, [activeTab, loadAll]);
 
   async function handleRoomAutomation() {
     setSavingRoomAutomation(true);
@@ -347,6 +340,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     { id: 'support', label: 'Support Desk', icon: 'fa-headset' },
     { id: 'settings', label: 'Settings', icon: 'fa-sliders' },
   ];
+  const failures = Object.entries(sections).filter(([, section]) => section.error);
+  const visibleTab = sections[activeTab]?.ready ? activeTab : null;
 
   return (
     <section id="view-admin-dashboard" className="space-y-6">
@@ -358,16 +353,31 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
         </div>
         {activeTab !== 'contest-finance' && <button
           type="button"
-          onClick={loadAll}
-          className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-display font-extrabold text-slate-800 shadow-sm flex items-center gap-1.5"
+          onClick={() => loadAll('manual')}
+          disabled={refreshing}
+          aria-busy={refreshing}
+          className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-display font-extrabold text-slate-800 shadow-sm flex items-center gap-1.5 disabled:opacity-60"
         >
-          <i className="fa-solid fa-rotate" />
-          <span>Refresh Live Data</span>
+          <i aria-hidden="true" className={`fa-solid fa-rotate ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{refreshing ? 'Refreshing…' : 'Refresh Live Data'}</span>
         </button>}
       </div>
 
+      {activeTab !== 'contest-finance' && failures.length > 0 && (
+        <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          {failures.map(([key, { ready, error }]) => (
+            <p key={key}>
+              <strong>{tabs.find((tab) => tab.id === key)?.label || 'Overview'}</strong> couldn’t refresh.{' '}
+              {ready && 'Showing the last successful update. '}
+              {error.status === 401 ? 'Sign in again.' : 'Try Refresh Live Data again.'}
+              {error.data?.request_id && <span className="font-mono text-xs"> Ref {error.data.request_id}</span>}
+            </p>
+          ))}
+        </div>
+      )}
+
       {/* Overview KPI Cards */}
-      {activeTab !== 'contest-finance' && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      {activeTab !== 'contest-finance' && sections.overview?.ready && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {[
           { label: 'Total Players', value: stats.total_users ?? 0 },
           { label: 'Live Rooms', value: stats.live_rooms ?? 0 },
@@ -405,7 +415,10 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
 
       {/* ROOMS TAB */}
       {activeTab === 'contest-finance' && <ContestFinance currency={currency} />}
-      {activeTab === 'rooms' && (
+      {activeTab !== 'contest-finance' && !sections[activeTab] && (
+        <p role="status" className="text-sm text-slate-600">Loading {tabs.find((tab) => tab.id === activeTab)?.label}…</p>
+      )}
+      {visibleTab === 'rooms' && (
         <div id="admin-tab-rooms" className="space-y-5">
           {roomAutomation && (
             <section
@@ -691,7 +704,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       )}
 
       {/* USERS TAB */}
-      {activeTab === 'users' && (
+      {visibleTab === 'users' && (
         <div id="admin-tab-users" className="space-y-4">
           <div className="glass-card rounded-2xl p-3.5 flex items-center gap-2">
             <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs" />
@@ -787,7 +800,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       )}
 
       {/* FINANCE TAB */}
-      {activeTab === 'finance' && (
+      {visibleTab === 'finance' && (
         <div id="admin-tab-finance" className="space-y-5">
           <div ref={gatewayFormRef} className="scroll-mt-24">
             <PaymentGatewayForm
@@ -990,7 +1003,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       )}
 
       {/* SUPPORT TAB */}
-      {activeTab === 'support' && (
+      {visibleTab === 'support' && (
         <div id="admin-tab-support" className="space-y-3">
           <div className="flex gap-1.5">
             {['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED'].map((st) => (
@@ -1060,7 +1073,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       )}
 
       {/* SETTINGS TAB */}
-      {activeTab === 'settings' && (
+      {visibleTab === 'settings' && (
         <div id="admin-tab-settings" className="glass-card rounded-3xl p-5 space-y-4">
           <h3 className="font-display font-black text-base text-slate-900">
             Support Widgets &amp; Platform Banner Settings
