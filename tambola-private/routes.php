@@ -94,6 +94,10 @@ function routeApi(string $method, string $path): never
 
 function routeAdmin(string $method, string $path, array $body): never
 {
+    if ($method !== 'GET' && in_array($path, ['/api/admin/contest-finance', '/api/admin/room-transactions'], true)) {
+        header('Allow: GET');
+        fail(405, 'Contest finance is read-only.');
+    }
     switch ($method . ' ' . $path) {
         case 'GET /api/admin/overview':
             respond(['stats' => adminSummary()]);
@@ -112,8 +116,10 @@ function routeAdmin(string $method, string $path, array $body): never
             respond(['users' => array_map(userView(...), $users)]);
         case 'GET /api/admin/finance':
             respond(adminFinance());
+        case 'GET /api/admin/contest-finance':
+            respond(['rooms' => contestFinanceRooms(financePeriod($_GET))]);
         case 'GET /api/admin/room-transactions':
-            respond(roomTransactions(isset($_GET['before']) ? integer($_GET['before']) : null));
+            respond(roomTransactions(isset($_GET['before']) ? integer($_GET['before']) : null, financePeriod($_GET)));
         case 'POST /api/admin/merchants':
             respond(['merchant' => saveMerchant($body)], 201);
         case 'POST /api/admin/merchants/selection':

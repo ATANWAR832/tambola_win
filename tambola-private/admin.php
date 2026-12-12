@@ -29,12 +29,46 @@ function adminFinance(): array
         'transactions' => array_map(transactionView(...), $activity)];
 }
 
-function roomTransactions(?int $before): array
+// Both reports take the same half-open UTC interval. The UI selects periods in IST.
+function financePeriod(array $query): array
 {
+    if (!isset($query['from']) && !isset($query['to'])) return [];
+    $bounds = [];
+    foreach (['from', 'to'] as $key) {
+        $value = $query[$key] ?? null;
+        $format = 'Y-m-d\TH:i:s.v\Z';
+        if (!is_string($value) || !preg_match('/^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/D', $value)) {
+            fail(400, 'Invalid report period.');
+        }
+        $date = DateTimeImmutable::createFromFormat($format, $value, new DateTimeZone('UTC'));
+        if (!$date || $date->format($format) !== $value) fail(400, 'Invalid report period.');
+        $bounds[] = $date->format('Y-m-d H:i:s.v');
+    }
+    if ($bounds[0] >= $bounds[1]) fail(400, 'Invalid report period.');
+    return $bounds;
+}
+
+// Reporting must never run the draw scheduler or update a room.
+function contestFinanceRooms(array $period): array
+{
+    $rooms = rows('SELECT r.id, r.title, r.room_code, r.status, r.starts_at, r.total_collection,
+        r.merchant_commission, r.prize_pool, r.refunded_amount,
+        COALESCE((SELECT SUM(payout_amount) FROM prize_claims WHERE room_id = r.id), 0) AS prizes_paid
+        FROM contest_rooms r WHERE r.dynamic_prizes = 1'
+        . ($period ? ' AND r.starts_at >= ? AND r.starts_at < ?' : '')
+        . ' ORDER BY r.starts_at DESC, r.id DESC', $period);
+    return array_map(static fn (array $room) => dates($room, ['starts_at']), $rooms);
+}
+
+function roomTransactions(?int $before, array $period = []): array
+{
+    $params = $period;
+    if ($before !== null) $params[] = $before;
     $history = rows("SELECT w.id, w.txn_type, w.amount, w.merchant_commission, w.created_at,
         w.reference_code, r.room_code, u.full_name FROM wallet_transactions w JOIN users u ON u.id = w.user_id
         LEFT JOIN contest_rooms r ON r.id = w.room_id WHERE w.txn_type IN ('TICKET_BUY','TICKET_REFUND','PRIZE_WIN')"
-        . ($before !== null ? ' AND w.id < ?' : '') . ' ORDER BY w.id DESC LIMIT 51', $before !== null ? [$before] : []);
+        . ($period ? ' AND w.created_at >= ? AND w.created_at < ?' : '')
+        . ($before !== null ? ' AND w.id < ?' : '') . ' ORDER BY w.id DESC LIMIT 51', $params);
     return ['transactions' => array_map(transactionView(...), array_slice($history, 0, 50)),
         'next_before' => count($history) > 50 ? $history[49]['id'] : null];
 }
