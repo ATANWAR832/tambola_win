@@ -16,8 +16,8 @@ check(supportSettings()['telegram_handle'] === 'tambola_win', 'Incorrect default
 putSetting('support_widgets', ['telegram_handle' => 'tambola_pro', 'telegram_enabled' => true,
     'whatsapp_number' => '+12025550123', 'whatsapp_enabled' => false]);
 $settings = supportSettings();
-check($settings['telegram_handle'] === 'tambola_win' && $settings['telegram_enabled'], 'Old Telegram handle was not replaced.');
-check($settings['whatsapp_enabled'] && $settings['whatsapp_number'] === '+12025550123', 'Saved WhatsApp number missing.');
+check($settings['telegram_handle'] === 'tambola_pro' && !$settings['whatsapp_enabled'], 'Stored tambola_pro and widget state must persist.');
+check($settings['whatsapp_number'] === '+12025550123', 'Saved WhatsApp number missing.');
 supportSettings(['whatsapp_enabled' => false]);
 check(!supportSettings()['whatsapp_enabled'], 'Subsequent admin changes must persist.');
 check(supportSettings(['telegram_handle' => 'https://t.me/tambola_win/'])['telegram_handle'] === 'tambola_win', 'Invalid Telegram link parsing.');

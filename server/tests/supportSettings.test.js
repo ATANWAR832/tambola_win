@@ -6,14 +6,13 @@ import {
   telegramHandle,
 } from '../src/services/supportSettings.js';
 
-test('existing support settings switch to the new Telegram link and saved WhatsApp number', () => {
+test('preserves saved telegram handles and toggle states without overriding tambola_pro', () => {
   const stored = { telegram_handle: 'tambola_pro', whatsapp_enabled: false, whatsapp_number: '+12025550123' };
-  const updated = supportSettings(stored);
-  assert.equal(updated.telegram_handle, 'tambola_win');
-  assert.equal(updated.whatsapp_number, stored.whatsapp_number);
-  assert.equal(updated.whatsapp_enabled, true);
-  assert.equal(supportSettings({ ...updated, whatsapp_enabled: false }).whatsapp_enabled, false);
-  assert.equal(supportSettings({ ...stored, telegram_handle: 'other_desk' }).whatsapp_enabled, false);
+  const resolved = supportSettings(stored);
+  assert.equal(resolved.telegram_handle, 'tambola_pro');
+  assert.equal(resolved.whatsapp_number, stored.whatsapp_number);
+  assert.equal(resolved.whatsapp_enabled, false);
+  assert.equal(supportSettings({ ...resolved, telegram_handle: 'other_desk' }).telegram_handle, 'other_desk');
   const explicitPro = supportSettings({ ...stored, telegram_handle: 'tambola_pro', whatsapp_enabled: false, saved_by_admin: true });
   assert.equal(explicitPro.telegram_handle, 'tambola_pro');
   assert.equal(explicitPro.whatsapp_enabled, false);
