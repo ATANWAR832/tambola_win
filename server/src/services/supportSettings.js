@@ -19,12 +19,13 @@ export function telegramHandle(value) {
 }
 
 export function supportSettings(stored = {}) {
-  const settings = { ...DEFAULT_SUPPORT_SETTINGS, ...(stored || {}) };
+  const { saved_by_admin: savedByAdmin, ...cleanStored } = stored || {};
+  const settings = { ...DEFAULT_SUPPORT_SETTINGS, ...cleanStored };
   const handle = telegramHandle(settings.telegram_handle || DEFAULT_SUPPORT_SETTINGS.telegram_handle);
-  // Upgrade the previous support pair until the next admin save persists the new settings.
-  if (handle.toLowerCase() === 'tambola_pro') {
+  // Upgrade the previous support pair until the next admin save persists explicit settings.
+  if (!savedByAdmin && handle.toLowerCase() === 'tambola_pro') {
     settings.telegram_handle = DEFAULT_SUPPORT_SETTINGS.telegram_handle;
-    if (/^\+?\d{7,15}$/.test(normalizeWhatsappNumber(stored?.whatsapp_number))) {
+    if (/^\+?\d{7,15}$/.test(normalizeWhatsappNumber(cleanStored.whatsapp_number))) {
       settings.whatsapp_enabled = true;
     }
   } else {

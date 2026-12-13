@@ -170,11 +170,13 @@ function telegramHandle(string $value): string
 
 function resolveSupportSettings(array $stored): array
 {
+    $savedByAdmin = !empty($stored['saved_by_admin']);
+    unset($stored['saved_by_admin']);
     $settings = $stored + ['whatsapp_enabled' => true, 'whatsapp_number' => '919876543210', 'telegram_enabled' => true,
         'telegram_handle' => 'tambola_win', 'mega_jackpot_text' => 'Live Tambola contests'];
     $handle = telegramHandle($settings['telegram_handle']);
-    // Upgrade the previous support pair until the next admin save persists the new settings.
-    if (strtolower($handle) === 'tambola_pro') {
+    // Upgrade the previous support pair until the next admin save persists explicit settings.
+    if (!$savedByAdmin && strtolower($handle) === 'tambola_pro') {
         $handle = 'tambola_win';
         if (preg_match('/^\+?\d{7,15}$/D', $settings['whatsapp_number'])) $settings['whatsapp_enabled'] = true;
     }
@@ -205,7 +207,7 @@ function supportSettings(?array $body = null): array
         if ($next['telegram_enabled'] && !preg_match('/^[A-Za-z0-9_]{4,32}$/D', $next['telegram_handle'])) {
             fail(400, 'Enter a valid Telegram username or t.me link.');
         }
-        putSetting('support_widgets', $next);
+        putSetting('support_widgets', $next + ['saved_by_admin' => true]);
         return $next;
     });
 }

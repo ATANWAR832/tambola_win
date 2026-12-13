@@ -636,7 +636,7 @@ async function handleUpdateSettings(req, res) {
       `INSERT INTO site_settings (key, value, updated_at)
        VALUES ('support_widgets', $1::jsonb, NOW())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-      [JSON.stringify(nextValue)]
+      [JSON.stringify({ ...nextValue, saved_by_admin: true })]
     );
 
     return res.json({ settings: nextValue });

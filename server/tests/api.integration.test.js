@@ -356,9 +356,18 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const savePut = await apiJson('/api/admin/settings', {
       method: 'PUT',
       token: adminToken,
-      body: { telegram_enabled: true },
+      body: { telegram_enabled: true, telegram_handle: 'tambola_pro' },
     });
     assert.equal(savePut.status, 200);
     assert.equal(savePut.data.settings.telegram_enabled, true);
+    assert.equal(savePut.data.settings.telegram_handle, 'tambola_pro');
+
+    // Reloading public and admin settings must keep explicit tambola_pro after admin save
+    const reloadPublic = await apiJson('/api/public/settings');
+    assert.equal(reloadPublic.status, 200);
+    assert.equal(reloadPublic.data.settings.telegram_handle, 'tambola_pro');
+    const reloadAdmin = await apiJson('/api/admin/settings', { token: adminToken });
+    assert.equal(reloadAdmin.status, 200);
+    assert.equal(reloadAdmin.data.settings.telegram_handle, 'tambola_pro');
   });
 });

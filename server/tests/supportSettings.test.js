@@ -14,6 +14,10 @@ test('existing support settings switch to the new Telegram link and saved WhatsA
   assert.equal(updated.whatsapp_enabled, true);
   assert.equal(supportSettings({ ...updated, whatsapp_enabled: false }).whatsapp_enabled, false);
   assert.equal(supportSettings({ ...stored, telegram_handle: 'other_desk' }).whatsapp_enabled, false);
+  const explicitPro = supportSettings({ ...stored, telegram_handle: 'tambola_pro', whatsapp_enabled: false, saved_by_admin: true });
+  assert.equal(explicitPro.telegram_handle, 'tambola_pro');
+  assert.equal(explicitPro.whatsapp_enabled, false);
+  assert.equal('saved_by_admin' in explicitPro, false);
 });
 
 test('handles and pasted Telegram links save as usernames', () => {
