@@ -1,6 +1,19 @@
 <?php
 declare(strict_types=1);
 
+function startDelaySeconds(array $body): ?int
+{
+    // Keep starts_at within the DATETIME range, including for older clients sending minutes.
+    $maxSeconds = strtotime('9999-12-31 23:59:59') - time();
+    if (array_key_exists('starts_in_seconds', $body)) {
+        return integer($body['starts_in_seconds'], 1, $maxSeconds);
+    }
+    if (array_key_exists('starts_in_mins', $body)) {
+        return integer($body['starts_in_mins'], 1, intdiv($maxSeconds, 60)) * 60;
+    }
+    return null;
+}
+
 function createRoom(array $body, bool $automatic = false): array
 {
     $title = inputText($body, 'title', '', 160);
@@ -8,12 +21,12 @@ function createRoom(array $body, bool $automatic = false): array
     if (strlen($title) < 3 || !isset(ROOM_PRICES[$tier])) fail(400, 'Enter a room title and supported tier.');
     $price = amount($body['ticket_price'] ?? ROOM_PRICES[$tier], 1, 99_999_999_999);
     $capacity = integer($body['max_tickets'] ?? 600, 10, 600);
-    $delay = integer($body['starts_in_mins'] ?? 5, 1, 60);
-    $interval = integer($body['draw_interval_sec'] ?? 6, 2, 300);
+    $delay = startDelaySeconds($body) ?? 300;
+    $interval = integer($body['draw_interval_sec'] ?? 6, 2);
     $autoDraw = ($body['auto_draw'] ?? true) === true;
     $prizes = finance($price, 0)[3];
     $id = insert("INSERT INTO contest_rooms (room_code, title, tier, ticket_price, max_tickets, starts_at, draw_interval_sec,
-        auto_draw, auto_created, called_numbers, prizes_config) VALUES (?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MINUTE), ?, ?, ?, '[]', ?)",
+        auto_draw, auto_created, called_numbers, prizes_config) VALUES (?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? SECOND), ?, ?, ?, '[]', ?)",
         ['TWP-' . strtoupper(bin2hex(random_bytes(6))), $title, $tier, money($price), $capacity, $delay, $interval, (int) $autoDraw, (int) $automatic, json($prizes)]);
     return roomView(row('SELECT * FROM contest_rooms WHERE id = ?', [$id]));
 }
@@ -116,10 +129,10 @@ function amendRoom(int $id, array $body): array
             if (terminalRoom($room) || $capacity < (int) $room['tickets_sold']) fail(409, 'Capacity must cover all tickets sold and the contest must be open.');
             sql('UPDATE contest_rooms SET max_tickets = ? WHERE id = ?', [$capacity, $id]);
         }
-        if (isset($body['starts_in_mins'])) {
+        $delay = startDelaySeconds($body);
+        if ($delay !== null) {
             if (!salesOpen($room)) fail(409, 'Start time can only be changed before the contest begins.');
-            $delay = integer($body['starts_in_mins'], 1, 60);
-            sql('UPDATE contest_rooms SET starts_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MINUTE) WHERE id = ?', [$delay, $id]);
+            sql('UPDATE contest_rooms SET starts_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? SECOND) WHERE id = ?', [$delay, $id]);
         }
         return roomView(lockedRoom($id));
     });
