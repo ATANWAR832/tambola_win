@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
 import { createAdminRefresh } from '../utils/adminRefresh.js';
 import { startDelaySeconds } from '../utils/roomTime.js';
+import { TELEGRAM_HANDLE } from '../utils/supportLinks.js';
 import PaymentGatewayForm from './PaymentGatewayForm.jsx';
 import ContestFinance from './ContestFinance.jsx';
 
@@ -63,7 +64,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     whatsapp_enabled: true,
     whatsapp_number: '919876543210',
     telegram_enabled: true,
-    telegram_handle: 'tambola_pro',
+    telegram_handle: TELEGRAM_HANDLE,
     mega_jackpot_text: 'Daily 5Cr Pool is Active',
   });
 
@@ -1104,12 +1105,13 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             </div>
 
             <div>
-              <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
-                Telegram Handle
+              <label htmlFor="admin-tg-handle-input" className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                Telegram username or link
               </label>
               <input
                 id="admin-tg-handle-input"
                 type="text"
+                placeholder={`https://t.me/${TELEGRAM_HANDLE}`}
                 value={settings.telegram_handle || ''}
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, telegram_handle: e.target.value }))

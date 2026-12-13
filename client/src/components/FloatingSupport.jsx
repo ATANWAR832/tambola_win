@@ -1,91 +1,75 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { supportLinks } from '../utils/supportLinks.js';
+
+export function SupportLinks({ links, floating = false, onSelect }) {
+  return links.map(({ channel, label, href }) => (
+    <a
+      key={channel}
+      id={floating ? `floating-${channel}-btn` : `support-page-${channel === 'whatsapp' ? 'wa' : 'tg'}-btn`}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={onSelect}
+      className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 font-display text-xs font-extrabold text-white shadow-sm transition focus-visible:ring-2 focus-visible:ring-offset-2 ${
+        channel === 'whatsapp'
+          ? 'bg-emerald-600 hover:bg-emerald-700 focus-visible:ring-emerald-600'
+          : 'bg-sky-600 hover:bg-sky-700 focus-visible:ring-sky-600'
+      }`}
+    >
+      <i className={`fa-brands fa-${channel} text-lg`} aria-hidden="true" />
+      {label}
+      {floating && <i className="fa-solid fa-arrow-up-right-from-square ml-auto text-[10px]" aria-hidden="true" />}
+    </a>
+  ));
+}
 
 export default function FloatingSupport({ settings }) {
-  const [telegramOpen, setTelegramOpen] = useState(false);
-  const [message, setMessage] = useState('');
+  const [open, setOpen] = useState(false);
+  const container = useRef(null);
+  const trigger = useRef(null);
+  const links = supportLinks(settings);
 
-  const waEnabled = settings?.whatsapp_enabled !== false;
-  const tgEnabled = settings?.telegram_enabled !== false;
-  const waNumber = settings?.whatsapp_number || '919876543210';
-  const tgHandle = (settings?.telegram_handle || 'tambola_pro').replace(/^@/, '');
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event) {
+      if (!container.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+    };
+  }, [open]);
 
-  if (!waEnabled && !tgEnabled) return null;
+  if (!links.length) return null;
 
-  function handleSendTelegram(e) {
-    e.preventDefault();
-    const encoded = encodeURIComponent(message.trim() || 'Hello Tambola Win Pro Support!');
-    window.open(`https://t.me/${tgHandle}?text=${encoded}`, '_blank', 'noopener,noreferrer');
-    setMessage('');
-    setTelegramOpen(false);
+  function closeMenu() {
+    setOpen(false);
+    trigger.current?.focus();
   }
 
   return (
-    <div id="floating-support" className="fixed bottom-14 sm:bottom-16 right-4 z-40 flex flex-col items-end gap-2">
-      {telegramOpen && (
-        <form
-          id="telegram-ai-popup"
-          onSubmit={handleSendTelegram}
-          className="w-80 max-w-[calc(100vw-2rem)] bg-white border border-sky-200 rounded-3xl shadow-2xl p-4 space-y-2.5"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-display font-extrabold text-slate-900">
-              <i className="fa-brands fa-telegram text-sky-500 text-base" />
-              <span>Direct Telegram Support</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setTelegramOpen(false)}
-              className="text-slate-400 hover:text-slate-700 text-xs font-bold"
-              aria-label="Close Telegram popup"
-            >
-              ✕
-            </button>
-          </div>
-          <input
-            id="telegram-quick-msg"
-            type="text"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="Type message for Telegram support..."
-            className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs outline-none focus:border-sky-400"
-          />
-          <button
-            type="submit"
-            className="w-full py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 text-white font-display font-extrabold text-xs shadow"
-          >
-            Send &amp; Open Telegram Window
-          </button>
-        </form>
-      )}
-
-      <div className="flex items-center gap-2">
-        {waEnabled && (
-          <a
-            id="floating-whatsapp-btn"
-            href={`https://wa.me/${waNumber}?text=Hello%20Tambola%20Win%20Pro%20Support!`}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="WhatsApp support"
-            className="w-10 h-10 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2.5 rounded-full bg-gradient-to-r from-emerald-500 to-green-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center justify-center gap-1.5 hover:brightness-105 transition"
-          >
-            <i className="fa-brands fa-whatsapp text-base" />
-            <span className="hidden sm:inline">WhatsApp</span>
-          </a>
-        )}
-
-        {tgEnabled && (
-          <button
-            id="floating-telegram-btn"
-            type="button"
-            onClick={() => setTelegramOpen((prev) => !prev)}
-            aria-label="Telegram support"
-            aria-expanded={telegramOpen}
-            className="w-10 h-10 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 text-white font-display font-extrabold text-xs shadow-xl flex items-center justify-center gap-1.5 hover:brightness-105 transition"
-          >
-            <i className="fa-brands fa-telegram text-base" />
-            <span id="floating-telegram-label" className="hidden sm:inline">@{tgHandle}</span>
-          </button>
-        )}
+    <div
+      id="floating-support"
+      ref={container}
+      onKeyDown={(event) => { if (event.key === 'Escape' && open) closeMenu(); }}
+      className="fixed bottom-14 sm:bottom-16 right-4 z-40 flex flex-col-reverse items-end gap-2"
+    >
+      <button
+        ref={trigger}
+        type="button"
+        aria-controls="support-options"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex items-center gap-2 rounded-full bg-emerald-700 px-4 py-3 font-display text-xs font-extrabold text-white shadow-lg hover:bg-emerald-800"
+      >
+        <i className="fa-solid fa-headset text-base" aria-hidden="true" />
+        Support
+        <i className={`fa-solid ${open ? 'fa-chevron-down' : 'fa-chevron-up'} text-[10px]`} aria-hidden="true" />
+      </button>
+      <div id="support-options" hidden={!open} className="w-52 rounded-2xl border border-emerald-100 bg-white p-2 shadow-xl space-y-2">
+        <SupportLinks links={links} floating onSelect={closeMenu} />
       </div>
     </div>
   );

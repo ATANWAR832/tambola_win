@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { pool } from './pool.js';
 import { hashPassword } from '../utils/crypto.js';
 import { calculateRoomFinance } from '../services/roomFinance.js';
+import { DEFAULT_SUPPORT_SETTINGS } from '../services/supportSettings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -43,15 +44,7 @@ export async function seedDatabase() {
     `INSERT INTO site_settings (key, value)
      VALUES ('support_widgets', $1::jsonb)
      ON CONFLICT (key) DO NOTHING`,
-    [
-      JSON.stringify({
-        whatsapp_enabled: true,
-        whatsapp_number: '919876543210',
-        telegram_enabled: true,
-        telegram_handle: 'tambola_pro',
-        mega_jackpot_text: 'Daily 5Cr Pool is Active',
-      }),
-    ]
+    [JSON.stringify(DEFAULT_SUPPORT_SETTINGS)]
   );
 
   // 3. Seed default payment merchants

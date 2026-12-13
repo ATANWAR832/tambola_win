@@ -160,22 +160,39 @@ function toggleMerchant(int $id): array
     });
 }
 
+function telegramHandle(string $value): string
+{
+    return preg_replace('~^(?:(?:https?://)?t\.me/|@)|/$~i', '', trim($value));
+}
+
+function resolveSupportSettings(array $stored): array
+{
+    $settings = $stored + ['whatsapp_enabled' => false, 'whatsapp_number' => '', 'telegram_enabled' => true,
+        'telegram_handle' => 'tambola_win', 'mega_jackpot_text' => 'Live Tambola contests'];
+    $handle = telegramHandle($settings['telegram_handle']);
+    // Upgrade the previous support pair until the next admin save persists the new settings.
+    if (strtolower($handle) === 'tambola_pro') {
+        $handle = 'tambola_win';
+        if (preg_match('/^\+?\d{7,15}$/D', $settings['whatsapp_number'])) $settings['whatsapp_enabled'] = true;
+    }
+    $settings['telegram_handle'] = $handle ?: 'tambola_win';
+    return $settings;
+}
+
 function supportSettings(?array $body = null): array
 {
-    $defaults = ['whatsapp_enabled' => false, 'whatsapp_number' => '', 'telegram_enabled' => false,
-        'telegram_handle' => '', 'mega_jackpot_text' => 'Live Tambola contests'];
-    if ($body === null) return setting('support_widgets') + $defaults;
-    return atomic(function () use ($body, $defaults): array {
-        $current = lockSetting('support_widgets') + $defaults;
+    if ($body === null) return resolveSupportSettings(setting('support_widgets'));
+    return atomic(function () use ($body): array {
+        $current = resolveSupportSettings(lockSetting('support_widgets'));
         $next = [
             'whatsapp_enabled' => (bool) ($body['whatsapp_enabled'] ?? $current['whatsapp_enabled']),
             'whatsapp_number' => inputText($body, 'whatsapp_number', $current['whatsapp_number'], 24),
             'telegram_enabled' => (bool) ($body['telegram_enabled'] ?? $current['telegram_enabled']),
-            'telegram_handle' => ltrim(inputText($body, 'telegram_handle', $current['telegram_handle'], 40), '@'),
+            'telegram_handle' => telegramHandle(inputText($body, 'telegram_handle', $current['telegram_handle'], 64)),
             'mega_jackpot_text' => inputText($body, 'mega_jackpot_text', $current['mega_jackpot_text'], 160),
         ];
         if ($next['whatsapp_enabled'] && !preg_match('/^\+?\d{7,15}$/D', $next['whatsapp_number'])) fail(400, 'Enter a valid WhatsApp number.');
-        if ($next['telegram_enabled'] && !preg_match('/^[A-Za-z0-9_]{4,32}$/D', $next['telegram_handle'])) fail(400, 'Enter a valid Telegram username.');
+        if ($next['telegram_enabled'] && !preg_match('/^[A-Za-z0-9_]{4,32}$/D', $next['telegram_handle'])) fail(400, 'Enter a valid Telegram username or t.me link.');
         putSetting('support_widgets', $next);
         return $next;
     });

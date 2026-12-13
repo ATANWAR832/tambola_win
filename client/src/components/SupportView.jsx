@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
+import { supportLinks } from '../utils/supportLinks.js';
+import { SupportLinks } from './FloatingSupport.jsx';
 
 export default function SupportView({ settings, addToast }) {
   const [category, setCategory] = useState('Deposit / UTR Issue');
@@ -9,7 +11,7 @@ export default function SupportView({ settings, addToast }) {
   const [tickets, setTickets] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const waNumber = settings?.whatsapp_number || '919876543210';
+  const links = supportLinks(settings);
 
   async function loadTickets() {
     try {
@@ -58,16 +60,11 @@ export default function SupportView({ settings, addToast }) {
             </p>
           </div>
 
-          <a
-            id="support-page-wa-btn"
-            href={`https://wa.me/${waNumber}?text=Hello%20Tambola%20Win%20Pro%20Support!`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-display font-extrabold text-xs flex items-center gap-1.5 shadow transition"
-          >
-            <i className="fa-brands fa-whatsapp text-sm" />
-            <span>Instant WhatsApp Desk</span>
-          </a>
+          {links.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <SupportLinks links={links} />
+            </div>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-3">

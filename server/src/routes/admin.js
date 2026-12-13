@@ -9,6 +9,7 @@ import { createContestRoom, getRoomAutomation, setRoomAutomation } from '../serv
 import { cancelRoom, roomFinanceSummary, toPaise } from '../services/roomFinance.js';
 import { getActiveMerchants, isUsdtMerchant, validateMerchantDetails } from '../services/paymentMerchants.js';
 import { getUpiEligibility, getWithdrawalMethodError, UPI_WAIT_MESSAGE } from '../services/withdrawals.js';
+import { supportSettings, telegramHandle } from '../services/supportSettings.js';
 
 const router = express.Router();
 const limitAdminLogin = rateLimit({
@@ -837,30 +838,23 @@ router.patch('/support/:id', async (req, res) => {
  */
 router.get('/settings', async (_req, res) => {
   const { rows } = await pool.query(`SELECT value FROM site_settings WHERE key = 'support_widgets'`);
-  return res.json({
-    settings: rows[0]?.value || {
-      whatsapp_enabled: true,
-      whatsapp_number: '919876543210',
-      telegram_enabled: true,
-      telegram_handle: 'tambola_pro',
-      mega_jackpot_text: 'Daily 5Cr Pool is Active',
-    },
-  });
+  return res.json({ settings: supportSettings(rows[0]?.value) });
 });
 
 router.put('/settings', async (req, res) => {
   try {
     const currentRes = await pool.query(`SELECT value FROM site_settings WHERE key = 'support_widgets'`);
-    const current = currentRes.rows[0]?.value || {};
+    const current = supportSettings(currentRes.rows[0]?.value);
     const nextValue = {
-      whatsapp_enabled: req.body?.whatsapp_enabled ?? current.whatsapp_enabled ?? true,
-      whatsapp_number: String(req.body?.whatsapp_number ?? current.whatsapp_number ?? '919876543210').trim(),
-      telegram_enabled: req.body?.telegram_enabled ?? current.telegram_enabled ?? true,
-      telegram_handle: String(req.body?.telegram_handle ?? current.telegram_handle ?? 'tambola_pro')
-        .replace(/^@/, '')
-        .trim(),
-      mega_jackpot_text: String(req.body?.mega_jackpot_text ?? current.mega_jackpot_text ?? 'Daily 5Cr Pool is Active').trim(),
+      whatsapp_enabled: req.body?.whatsapp_enabled ?? current.whatsapp_enabled,
+      whatsapp_number: String(req.body?.whatsapp_number ?? current.whatsapp_number).trim(),
+      telegram_enabled: req.body?.telegram_enabled ?? current.telegram_enabled,
+      telegram_handle: telegramHandle(req.body?.telegram_handle ?? current.telegram_handle),
+      mega_jackpot_text: String(req.body?.mega_jackpot_text ?? current.mega_jackpot_text).trim(),
     };
+    if (nextValue.telegram_enabled && !/^[A-Za-z0-9_]{4,32}$/.test(nextValue.telegram_handle)) {
+      return res.status(400).json({ error: 'Enter a valid Telegram username or t.me link.' });
+    }
 
     await pool.query(
       `INSERT INTO site_settings (key, value, updated_at)
