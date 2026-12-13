@@ -170,16 +170,10 @@ function telegramHandle(string $value): string
 
 function resolveSupportSettings(array $stored): array
 {
-    $savedByAdmin = !empty($stored['saved_by_admin']);
     unset($stored['saved_by_admin']);
     $settings = $stored + ['whatsapp_enabled' => true, 'whatsapp_number' => '919876543210', 'telegram_enabled' => true,
         'telegram_handle' => 'tambola_win', 'mega_jackpot_text' => 'Live Tambola contests'];
-    $handle = telegramHandle($settings['telegram_handle']);
-    // Upgrade the previous support pair until the next admin save persists explicit settings.
-    if (!$savedByAdmin && strtolower($handle) === 'tambola_pro') {
-        $handle = 'tambola_win';
-        if (preg_match('/^\+?\d{7,15}$/D', $settings['whatsapp_number'])) $settings['whatsapp_enabled'] = true;
-    }
+    $handle = telegramHandle((string) ($settings['telegram_handle'] ?? ''));
     $settings['telegram_handle'] = $handle ?: 'tambola_win';
     return $settings;
 }
