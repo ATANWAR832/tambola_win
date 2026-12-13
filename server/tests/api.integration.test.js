@@ -23,6 +23,7 @@ let playerToken;
 let referrerToken;
 let adminToken;
 let demoUserDepositBefore;
+let supportSettingsBefore;
 
 before(async () => {
   await seedDatabase();
@@ -30,6 +31,8 @@ before(async () => {
     'player@tambolawin.com',
   ]);
   demoUserDepositBefore = Number(demoRes.rows[0].deposit_balance);
+  const settingsRes = await pool.query(`SELECT value FROM site_settings WHERE key = 'support_widgets'`);
+  supportSettingsBefore = settingsRes.rows[0]?.value || null;
 
   const app = createApp();
   server = http.createServer(app);
@@ -55,6 +58,11 @@ after(async () => {
     await pool.query('UPDATE users SET deposit_balance = $1 WHERE email = $2', [
       demoUserDepositBefore,
       'player@tambolawin.com',
+    ]);
+  }
+  if (supportSettingsBefore) {
+    await pool.query(`UPDATE site_settings SET value = $1::jsonb WHERE key = 'support_widgets'`, [
+      JSON.stringify(supportSettingsBefore),
     ]);
   }
   await new Promise((resolve) => server.close(resolve));
@@ -308,5 +316,40 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       token: adminToken,
     });
     assert.equal(delMerchant.status, 200);
+
+    // Save settings via POST (primary) and verify PUT compatibility + persistence on public endpoint
+    const savePost = await apiJson('/api/admin/settings', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        whatsapp_enabled: true,
+        whatsapp_number: '+91 93541 29334',
+        telegram_enabled: false,
+        telegram_handle: 'https://t.me/tambola_win?ref=test',
+        mega_jackpot_text: 'Live Tambola contests',
+      },
+    });
+    assert.equal(savePost.status, 200);
+    assert.deepEqual(savePost.data.settings, {
+      whatsapp_enabled: true,
+      whatsapp_number: '+919354129334',
+      telegram_enabled: false,
+      telegram_handle: 'tambola_win',
+      mega_jackpot_text: 'Live Tambola contests',
+    });
+
+    const pubSettings = await apiJson('/api/public/settings');
+    assert.equal(pubSettings.status, 200);
+    assert.equal(pubSettings.data.settings.whatsapp_number, '+919354129334');
+    assert.equal(pubSettings.data.settings.telegram_enabled, false);
+    assert.equal(pubSettings.data.settings.mega_jackpot_text, 'Live Tambola contests');
+
+    const savePut = await apiJson('/api/admin/settings', {
+      method: 'PUT',
+      token: adminToken,
+      body: { telegram_enabled: true },
+    });
+    assert.equal(savePut.status, 200);
+    assert.equal(savePut.data.settings.telegram_enabled, true);
   });
 });

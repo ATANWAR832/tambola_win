@@ -115,6 +115,7 @@ function routeAdmin(string $method, string $path, array $body): never
         case 'POST /api/admin/rooms':
             respond(['room' => createRoom($body)], 201);
         case 'PUT /api/admin/rooms/automation':
+        case 'POST /api/admin/rooms/automation':
             if (!is_bool($body['enabled'] ?? null)) fail(400, 'Send a boolean enabled setting.');
             respond(roomAutomation($body['enabled']));
         case 'GET /api/admin/users':
@@ -137,6 +138,7 @@ function routeAdmin(string $method, string $path, array $body): never
         case 'GET /api/admin/settings':
             respond(['settings' => supportSettings()]);
         case 'PUT /api/admin/settings':
+        case 'POST /api/admin/settings':
             respond(['settings' => supportSettings($body)]);
     }
     if (!preg_match('~^/api/admin/(rooms|users|merchants|transactions|support)/([0-9]+)(?:/([a-z-]+))?$~D', $path, $parts)) {

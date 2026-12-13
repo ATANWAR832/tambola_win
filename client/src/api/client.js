@@ -190,6 +190,6 @@ export const api = {
       }),
     getSettings: () => request('/api/admin/settings', { token: getAdminToken() }),
     updateSettings: (payload) =>
-      request('/api/admin/settings', { method: 'PUT', body: payload, token: getAdminToken() }),
+      request('/api/admin/settings', { method: 'POST', body: payload, token: getAdminToken() }),
   },
 };

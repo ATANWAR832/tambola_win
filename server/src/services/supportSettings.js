@@ -6,19 +6,61 @@ export const DEFAULT_SUPPORT_SETTINGS = {
   mega_jackpot_text: 'Daily 5Cr Pool is Active',
 };
 
+export function normalizeWhatsappNumber(value) {
+  return String(value ?? '').trim().replace(/[\s()-]+/g, '');
+}
+
 export function telegramHandle(value) {
-  return String(value).trim().replace(/^(?:(?:https?:\/\/)?t\.me\/|@)/i, '').replace(/\/$/, '');
+  return String(value ?? '')
+    .trim()
+    .replace(/^(?:https?:\/\/)?(?:t|telegram)\.me\/(?:s\/)?/i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^[@/]+|\/+$/g, '');
 }
 
 export function supportSettings(stored = {}) {
-  const settings = { ...DEFAULT_SUPPORT_SETTINGS, ...stored };
+  const settings = { ...DEFAULT_SUPPORT_SETTINGS, ...(stored || {}) };
   const handle = telegramHandle(settings.telegram_handle || DEFAULT_SUPPORT_SETTINGS.telegram_handle);
   // Upgrade the previous support pair until the next admin save persists the new settings.
   if (handle.toLowerCase() === 'tambola_pro') {
     settings.telegram_handle = DEFAULT_SUPPORT_SETTINGS.telegram_handle;
-    if (/^\+?\d{7,15}$/.test(stored.whatsapp_number)) settings.whatsapp_enabled = true;
+    if (/^\+?\d{7,15}$/.test(normalizeWhatsappNumber(stored?.whatsapp_number))) {
+      settings.whatsapp_enabled = true;
+    }
   } else {
-    settings.telegram_handle = handle;
+    settings.telegram_handle = handle || DEFAULT_SUPPORT_SETTINGS.telegram_handle;
   }
   return settings;
+}
+
+/**
+ * Validate and normalize admin support/banner settings before persisting.
+ */
+export function buildSupportSettingsUpdate(body = {}, current = {}) {
+  const base = supportSettings(current);
+  const whatsappEnabled = Boolean(body?.whatsapp_enabled ?? base.whatsapp_enabled);
+  const telegramEnabled = Boolean(body?.telegram_enabled ?? base.telegram_enabled);
+  const whatsappNumber = normalizeWhatsappNumber(body?.whatsapp_number ?? base.whatsapp_number);
+  const telegram = telegramHandle(body?.telegram_handle ?? base.telegram_handle);
+  const megaJackpotText = String(body?.mega_jackpot_text ?? base.mega_jackpot_text).trim();
+
+  if (whatsappNumber.length > 32 || (whatsappEnabled && !/^\+?\d{7,15}$/.test(whatsappNumber))) {
+    throw Object.assign(new Error('Enter a valid WhatsApp number (7 to 15 digits with country code).'), {
+      status: 400,
+    });
+  }
+  if (telegramEnabled && !/^[A-Za-z0-9_]{4,32}$/.test(telegram)) {
+    throw Object.assign(new Error('Enter a valid Telegram username or t.me link.'), { status: 400 });
+  }
+  if (megaJackpotText.length > 160) {
+    throw Object.assign(new Error('Hero Mega Jackpot Text must be 160 characters or fewer.'), { status: 400 });
+  }
+
+  return {
+    whatsapp_enabled: whatsappEnabled,
+    whatsapp_number: whatsappNumber,
+    telegram_enabled: telegramEnabled,
+    telegram_handle: telegram,
+    mega_jackpot_text: megaJackpotText,
+  };
 }

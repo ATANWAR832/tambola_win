@@ -22,4 +22,5 @@ supportSettings(['whatsapp_enabled' => false]);
 check(!supportSettings()['whatsapp_enabled'], 'Subsequent admin changes must persist.');
 check(supportSettings(['telegram_handle' => 'https://t.me/tambola_win/'])['telegram_handle'] === 'tambola_win', 'Invalid Telegram link parsing.');
 check(supportSettings(['telegram_handle' => '@custom_desk'])['telegram_handle'] === 'custom_desk', 'Custom settings must still work.');
+check(supportSettings(['whatsapp_enabled' => true, 'whatsapp_number' => '+91 93541-29334', 'telegram_handle' => 'https://telegram.me/s/tambola_win?ref=test'])['whatsapp_number'] === '+919354129334', 'Formatted WhatsApp numbers must normalize cleanly.');
 echo "Support settings checks passed.\n";

@@ -67,6 +67,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     telegram_handle: TELEGRAM_HANDLE,
     mega_jackpot_text: 'Daily 5Cr Pool is Active',
   });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState(null);
 
   // Room creation state
   const [newTitle, setNewTitle] = useState('');
@@ -349,13 +351,20 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   }
 
   async function handleSaveSettings(nextSettings) {
+    setSavingSettings(true);
+    setSettingsFeedback(null);
     try {
       const res = await api.admin.updateSettings(nextSettings);
       setSettings(res.settings);
       onSettingsUpdated(res.settings);
+      setSettingsFeedback({ type: 'success', message: 'Settings saved and live on the site!' });
       addToast('Platform settings saved!', 'success');
     } catch (err) {
-      addToast(err.message, 'error');
+      const message = err.message || 'Failed to save settings.';
+      setSettingsFeedback({ type: 'error', message });
+      addToast(message, 'error');
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -1096,7 +1105,14 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
 
       {/* SETTINGS TAB */}
       {visibleTab === 'settings' && (
-        <div id="admin-tab-settings" className="glass-card rounded-3xl p-5 space-y-4">
+        <form
+          id="admin-tab-settings"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSaveSettings(settings);
+          }}
+          className="glass-card rounded-3xl p-5 space-y-4"
+        >
           <h3 className="font-display font-black text-base text-slate-900">
             Support Widgets &amp; Platform Banner Settings
           </h3>
@@ -1110,9 +1126,10 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 id="admin-wa-number-input"
                 type="text"
                 value={settings.whatsapp_number || ''}
-                onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, whatsapp_number: e.target.value }))
-                }
+                onChange={(e) => {
+                  setSettingsFeedback(null);
+                  setSettings((prev) => ({ ...prev, whatsapp_number: e.target.value }));
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold"
               />
             </div>
@@ -1126,9 +1143,10 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 type="text"
                 placeholder={`https://t.me/${TELEGRAM_HANDLE}`}
                 value={settings.telegram_handle || ''}
-                onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, telegram_handle: e.target.value }))
-                }
+                onChange={(e) => {
+                  setSettingsFeedback(null);
+                  setSettings((prev) => ({ ...prev, telegram_handle: e.target.value }));
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold"
               />
             </div>
@@ -1138,27 +1156,43 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                 Hero Mega Jackpot Text
               </label>
               <input
+                id="admin-hero-jackpot-input"
                 type="text"
                 value={settings.mega_jackpot_text || ''}
-                onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, mega_jackpot_text: e.target.value }))
-                }
+                onChange={(e) => {
+                  setSettingsFeedback(null);
+                  setSettings((prev) => ({ ...prev, mega_jackpot_text: e.target.value }));
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
               />
             </div>
           </div>
 
+          {settingsFeedback && (
+            <div
+              role="status"
+              className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                settingsFeedback.type === 'error'
+                  ? 'border-rose-300 bg-rose-50 text-rose-800'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {settingsFeedback.message}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-3">
             <button
               id="btn-toggle-whatsapp"
               type="button"
+              disabled={savingSettings}
               onClick={() =>
                 handleSaveSettings({
                   ...settings,
                   whatsapp_enabled: !settings.whatsapp_enabled,
                 })
               }
-              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold disabled:opacity-60"
             >
               WhatsApp Widget: {settings.whatsapp_enabled ? 'ENABLED' : 'DISABLED'}
             </button>
@@ -1166,26 +1200,28 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
             <button
               id="btn-toggle-telegram"
               type="button"
+              disabled={savingSettings}
               onClick={() =>
                 handleSaveSettings({
                   ...settings,
                   telegram_enabled: !settings.telegram_enabled,
                 })
               }
-              className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-extrabold"
+              className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-extrabold disabled:opacity-60"
             >
               Telegram Widget: {settings.telegram_enabled ? 'ENABLED' : 'DISABLED'}
             </button>
 
             <button
-              type="button"
-              onClick={() => handleSaveSettings(settings)}
-              className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+              id="btn-save-settings"
+              type="submit"
+              disabled={savingSettings}
+              className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold disabled:opacity-60"
             >
-              Save Text Settings
+              {savingSettings ? 'Saving...' : 'Save Text Settings'}
             </button>
           </div>
-        </div>
+        </form>
       )}
     </section>
   );

@@ -6,6 +6,7 @@ import { buildPrizesConfig, minimumTicketsToStart, TIER_DEFAULTS } from '../util
 import { broadcastRoomEvent, callNextBallForRoom } from '../services/drawEngine.js';
 import { createContestRoom } from '../services/contestRooms.js';
 import { roomFinanceSummary, toPaise } from '../services/roomFinance.js';
+import { buildSupportSettingsUpdate, supportSettings } from '../services/supportSettings.js';
 
 const router = express.Router();
 
@@ -619,34 +620,17 @@ router.patch('/support/:id', async (req, res) => {
 });
 
 /**
- * GET /api/admin/settings & PUT /api/admin/settings
+ * GET /api/admin/settings, PUT /api/admin/settings, POST /api/admin/settings
  */
 router.get('/settings', async (_req, res) => {
   const { rows } = await pool.query(`SELECT value FROM site_settings WHERE key = 'support_widgets'`);
-  return res.json({
-    settings: rows[0]?.value || {
-      whatsapp_enabled: true,
-      whatsapp_number: '919876543210',
-      telegram_enabled: true,
-      telegram_handle: 'tambola_pro',
-      mega_jackpot_text: 'Daily 5Cr Pool is Active',
-    },
-  });
+  return res.json({ settings: supportSettings(rows[0]?.value) });
 });
 
-router.put('/settings', async (req, res) => {
+async function handleUpdateSettings(req, res) {
   try {
     const currentRes = await pool.query(`SELECT value FROM site_settings WHERE key = 'support_widgets'`);
-    const current = currentRes.rows[0]?.value || {};
-    const nextValue = {
-      whatsapp_enabled: req.body?.whatsapp_enabled ?? current.whatsapp_enabled ?? true,
-      whatsapp_number: String(req.body?.whatsapp_number ?? current.whatsapp_number ?? '919876543210').trim(),
-      telegram_enabled: req.body?.telegram_enabled ?? current.telegram_enabled ?? true,
-      telegram_handle: String(req.body?.telegram_handle ?? current.telegram_handle ?? 'tambola_pro')
-        .replace(/^@/, '')
-        .trim(),
-      mega_jackpot_text: String(req.body?.mega_jackpot_text ?? current.mega_jackpot_text ?? 'Daily 5Cr Pool is Active').trim(),
-    };
+    const nextValue = buildSupportSettingsUpdate(req.body || {}, currentRes.rows[0]?.value);
 
     await pool.query(
       `INSERT INTO site_settings (key, value, updated_at)
@@ -657,9 +641,15 @@ router.put('/settings', async (req, res) => {
 
     return res.json({ settings: nextValue });
   } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
     console.error('Update settings error:', err);
     return res.status(500).json({ error: 'Failed to save settings.' });
   }
-});
+}
+
+router.put('/settings', handleUpdateSettings);
+router.post('/settings', handleUpdateSettings);
 
 export default router;

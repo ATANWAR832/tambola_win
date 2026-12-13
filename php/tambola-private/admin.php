@@ -162,7 +162,10 @@ function toggleMerchant(int $id): array
 
 function telegramHandle(string $value): string
 {
-    return preg_replace('~^(?:(?:https?://)?t\.me/|@)|/$~i', '', trim($value));
+    $cleaned = trim($value);
+    $cleaned = preg_replace('~^(?:https?://)?(?:t|telegram)\.me/(?:s/)?~i', '', $cleaned);
+    $cleaned = preg_replace('~[?#].*$~', '', $cleaned);
+    return trim(ltrim($cleaned, '@/'), '/');
 }
 
 function resolveSupportSettings(array $stored): array
@@ -184,15 +187,22 @@ function supportSettings(?array $body = null): array
     if ($body === null) return resolveSupportSettings(setting('support_widgets'));
     return atomic(function () use ($body): array {
         $current = resolveSupportSettings(lockSetting('support_widgets'));
+        $rawWhatsapp = inputText($body, 'whatsapp_number', (string) ($current['whatsapp_number'] ?? '919876543210'), 32);
+        $whatsappNumber = preg_replace('/[\s()-]+/', '', $rawWhatsapp);
+        $rawTelegram = inputText($body, 'telegram_handle', (string) ($current['telegram_handle'] ?? 'tambola_win'), 160);
         $next = [
             'whatsapp_enabled' => (bool) ($body['whatsapp_enabled'] ?? $current['whatsapp_enabled']),
-            'whatsapp_number' => inputText($body, 'whatsapp_number', $current['whatsapp_number'], 24),
+            'whatsapp_number' => $whatsappNumber,
             'telegram_enabled' => (bool) ($body['telegram_enabled'] ?? $current['telegram_enabled']),
-            'telegram_handle' => telegramHandle(inputText($body, 'telegram_handle', $current['telegram_handle'], 64)),
-            'mega_jackpot_text' => inputText($body, 'mega_jackpot_text', $current['mega_jackpot_text'], 160),
+            'telegram_handle' => telegramHandle($rawTelegram),
+            'mega_jackpot_text' => inputText($body, 'mega_jackpot_text', (string) ($current['mega_jackpot_text'] ?? 'Live Tambola contests'), 160),
         ];
-        if ($next['whatsapp_enabled'] && !preg_match('/^\+?\d{7,15}$/D', $next['whatsapp_number'])) fail(400, 'Enter a valid WhatsApp number.');
-        if ($next['telegram_enabled'] && !preg_match('/^[A-Za-z0-9_]{4,32}$/D', $next['telegram_handle'])) fail(400, 'Enter a valid Telegram username or t.me link.');
+        if (strlen($next['whatsapp_number']) > 24 || ($next['whatsapp_enabled'] && !preg_match('/^\+?\d{7,15}$/D', $next['whatsapp_number']))) {
+            fail(400, 'Enter a valid WhatsApp number (7 to 15 digits with country code).');
+        }
+        if ($next['telegram_enabled'] && !preg_match('/^[A-Za-z0-9_]{4,32}$/D', $next['telegram_handle'])) {
+            fail(400, 'Enter a valid Telegram username or t.me link.');
+        }
         putSetting('support_widgets', $next);
         return $next;
     });
