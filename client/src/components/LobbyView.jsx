@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney, formatPrizeMoney } from '../utils/currency.js';
+import { formatCountdown } from '../utils/roomTime.js';
 
 const TIER_STYLES = {
   STARTER: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -21,13 +22,6 @@ const WINNING_PATTERNS = [
   { name: 'Early Five', detail: 'Mark any five called numbers on a single ticket.', style: 'border-sky-200 bg-sky-50 text-sky-900' },
   { name: 'Lucky Star', detail: 'Mark all four corners and the middle number on the middle row.', style: 'border-violet-200 bg-violet-50 text-violet-900' },
 ];
-
-function formatCountdown(startsAtIso, nowMs) {
-  const diffSec = Math.max(0, Math.floor((new Date(startsAtIso).getTime() - nowMs) / 1000));
-  const mins = Math.floor(diffSec / 60);
-  const secs = diffSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
 
 export default function LobbyView({
   rooms,
@@ -217,7 +211,7 @@ export default function LobbyView({
 
                 {/* Fill Progress */}
                 <div>
-                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px] font-bold text-slate-600 mb-1">
                     <span>
                       {room.tickets_sold} / {room.max_tickets} Tickets Sold
                     </span>

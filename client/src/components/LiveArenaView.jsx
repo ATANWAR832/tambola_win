@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, apiUrl, getPlayerToken } from '../api/client.js';
 import { formatPrizeMoney } from '../utils/currency.js';
+import { formatCountdown } from '../utils/roomTime.js';
 import RoomPrizeBreakdown from './RoomPrizeBreakdown.jsx';
 
 export default function LiveArenaView({
@@ -134,10 +135,6 @@ export default function LiveArenaView({
   const calledSet = useMemo(() => new Set(calledNumbers), [calledNumbers]);
   const recentBalls = useMemo(() => [...calledNumbers].slice(-7).reverse(), [calledNumbers]);
 
-  const prestartSeconds = room?.starts_at
-    ? Math.max(0, Math.floor((new Date(room.starts_at).getTime() - nowMs) / 1000))
-    : 0;
-
   async function handleToggleCellDaub(ticket, num) {
     if (!calledSet.has(num)) {
       addToast(`Number ${num} hasn't been called yet!`, 'warning');
@@ -242,7 +239,7 @@ export default function LiveArenaView({
         >
           Draw scheduled in{' '}
           <span id="live-prestart-seconds" className="text-xl underline">
-            {prestartSeconds}s
+            {formatCountdown(room.starts_at, nowMs)}
           </span>{' '}
           {salesOpen && ' · Ticket sales are open'}
           <p className="mt-1 text-xs font-semibold">

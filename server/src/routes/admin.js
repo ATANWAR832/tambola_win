@@ -121,6 +121,17 @@ router.get('/rooms', async (_req, res) => {
   }
 });
 
+// Older clients send whole minutes. An omitted delay leaves an existing schedule unchanged.
+function startDelaySeconds({ starts_in_seconds, starts_in_mins }) {
+  if (starts_in_seconds === undefined && starts_in_mins === undefined) return undefined;
+  const inMinutes = starts_in_seconds === undefined;
+  const value = inMinutes ? starts_in_mins : starts_in_seconds;
+  const amount = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isSafeInteger(amount) || amount < 1) return null;
+  const seconds = amount * (inMinutes ? 60 : 1);
+  return Date.now() + seconds * 1000 < Date.UTC(10000, 0, 1) ? seconds : null;
+}
+
 /**
  * POST /api/admin/rooms
  */
@@ -130,7 +141,6 @@ router.post('/rooms', async (req, res) => {
       title,
       tier = 'SILVER',
       max_tickets = 600,
-      starts_in_mins = 5,
       ticket_price,
       draw_interval_sec = 6,
       auto_draw = true,
@@ -148,23 +158,27 @@ router.post('/rooms', async (req, res) => {
 
     const price = ticket_price === undefined ? tierCfg.defaultPrice : Number(ticket_price);
     const maxTickets = Number(max_tickets);
-    const mins = Number(starts_in_mins);
+    const delay = startDelaySeconds(req.body || {});
+    const interval = Number(draw_interval_sec);
     if (!Number.isFinite(price) || price <= 0 || price > 999_999_999.99 || toPaise(price) / 100 !== price) {
       return res.status(400).json({ error: 'Set a positive ticket price with up to two decimal places.' });
     }
     if (!Number.isInteger(maxTickets) || maxTickets < 10 || maxTickets > 600) {
       return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
     }
-    if (!Number.isInteger(mins) || mins < 1 || mins > 60) {
-      return res.status(400).json({ error: 'Schedule the contest within the next 60 minutes.' });
+    if (delay === null) {
+      return res.status(400).json({ error: 'Enter a valid start delay of at least 1 second.' });
+    }
+    if (!Number.isInteger(interval) || interval < 2 || interval > 2_147_483_647) {
+      return res.status(400).json({ error: 'Enter a valid ball interval of at least 2 whole seconds.' });
     }
     const room = await createContestRoom(pool, {
       title: cleanTitle,
       tier: cleanTier,
       ticket_price: price,
       max_tickets: maxTickets,
-      starts_in_mins: mins,
-      draw_interval_sec: Math.max(2, Number(draw_interval_sec) || 6),
+      starts_in_seconds: delay ?? 300,
+      draw_interval_sec: interval,
       auto_draw: Boolean(auto_draw),
     });
     return res.status(201).json({ room });
@@ -195,14 +209,14 @@ router.put('/rooms/automation', async (req, res) => {
 router.patch('/rooms/:id', async (req, res) => {
   try {
     const roomId = Number(req.params.id);
-    const { title, max_tickets, starts_in_mins } = req.body || {};
+    const { title, max_tickets } = req.body || {};
     const cleanTitle = typeof title === 'string' ? title.trim() : '';
     const capacity = max_tickets === undefined ? null : Number(max_tickets);
-    const delay = starts_in_mins === undefined ? null : Number(starts_in_mins);
+    const delay = startDelaySeconds(req.body || {});
     if (!Number.isSafeInteger(roomId) || roomId <= 0) {
       return res.status(400).json({ error: 'Invalid room ID.' });
     }
-    if (title === undefined && capacity === null && delay === null) {
+    if (title === undefined && capacity === null && delay === undefined) {
       return res.status(400).json({ error: 'Enter a title, capacity, or start delay.' });
     }
     if (title !== undefined && cleanTitle.length < 3) {
@@ -211,8 +225,8 @@ router.patch('/rooms/:id', async (req, res) => {
     if (capacity !== null && (!Number.isInteger(capacity) || capacity < 10 || capacity > 600)) {
       return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
     }
-    if (delay !== null && (!Number.isInteger(delay) || delay < 1 || delay > 60)) {
-      return res.status(400).json({ error: 'Set a start delay between 1 and 60 minutes.' });
+    if (delay === null) {
+      return res.status(400).json({ error: 'Enter a valid start delay of at least 1 second.' });
     }
 
     const result = await withTransaction(async (client) => {
@@ -224,7 +238,7 @@ router.patch('/rooms/:id', async (req, res) => {
       if (capacity !== null && room.status === 'UPCOMING' && room.starts_at.getTime() <= Date.now()) {
         return { error: 'The scheduled start time has passed.', status: 409 };
       }
-      if (delay !== null && (room.status !== 'UPCOMING' || room.starts_at.getTime() <= Date.now())) {
+      if (delay !== undefined && (room.status !== 'UPCOMING' || room.starts_at.getTime() <= Date.now())) {
         return { error: 'Start time can only be changed before the contest begins.', status: 409 };
       }
       const canReprice = !room.dynamic_prizes && capacity !== null && room.status === 'UPCOMING' && room.tickets_sold === 0;
@@ -236,7 +250,7 @@ router.patch('/rooms/:id', async (req, res) => {
         `UPDATE contest_rooms
          SET title = COALESCE($2, title),
              max_tickets = COALESCE($3, max_tickets),
-             starts_at = COALESCE(NOW() + $4::integer * INTERVAL '1 minute', starts_at),
+             starts_at = COALESCE(clock_timestamp() + $4::bigint * INTERVAL '1 second', starts_at),
              prizes_config = COALESCE($5::jsonb, prizes_config),
              prize_pool = COALESCE($6, prize_pool)
          WHERE id = $1

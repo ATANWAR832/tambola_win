@@ -154,6 +154,39 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(me.data.user.deposit_balance, 550);
   });
 
+  it('schedules and reschedules in seconds while supporting legacy minutes', async () => {
+    const before = Date.now();
+    const created = await apiJson('/api/admin/rooms', {
+      method: 'POST', token: adminToken,
+      body: { title: 'Timer test', starts_in_seconds: 420 * 3600, draw_interval_sec: 420 },
+    });
+    assert.equal(created.status, 201);
+    const room = created.data.room;
+    try {
+      const start = Date.parse(room.starts_at) - 420 * 3_600_000;
+      assert.ok(start >= before - 50 && start <= Date.now() + 50);
+      assert.equal(room.draw_interval_sec, 420);
+      const update = (body) => apiJson(`/api/admin/rooms/${room.id}`, { method: 'PATCH', token: adminToken, body });
+      assert.equal((await update({ max_tickets: 100 })).data.room.starts_at, room.starts_at);
+      for (const [body, seconds] of [
+        [{ starts_in_mins: 420 }, 25_200],
+        [{ starts_in_seconds: 3_600_000_001 }, 3_600_000_001],
+        [{ starts_in_seconds: 421 }, 421],
+      ]) {
+        const sent = Date.now();
+        const result = await update(body);
+        assert.equal(result.status, 200);
+        const scheduled = Date.parse(result.data.room.starts_at) - seconds * 1000;
+        assert.ok(scheduled >= sent - 50 && scheduled <= Date.now() + 50);
+      }
+      for (const value of [0, -1, 1.5, 1e12]) {
+        assert.equal((await update({ starts_in_seconds: value })).status, 400);
+      }
+    } finally {
+      await pool.query('DELETE FROM contest_rooms WHERE id = $1', [room.id]);
+    }
+  });
+
   it('creates room, buys valid tickets, rejects bogus claim, calls numbers, and credits valid claim', async () => {
     const createRoom = await apiJson('/api/admin/rooms', {
       method: 'POST',
@@ -184,7 +217,7 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const lobby = await apiJson('/api/rooms');
     assert.equal(lobby.data.rooms.find((room) => room.id === createdRoomId).title, 'Renamed E2E Contest');
 
-    for (const limits of [{ starts_in_mins: 61 }, { max_tickets: 601 }]) {
+    for (const limits of [{ starts_in_mins: 0 }, { starts_in_seconds: -1 }, { max_tickets: 601 }]) {
       const invalid = await apiJson('/api/admin/rooms', {
         method: 'POST',
         token: adminToken,

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
 import { createAdminRefresh } from '../utils/adminRefresh.js';
+import { startDelaySeconds } from '../utils/roomTime.js';
 import PaymentGatewayForm from './PaymentGatewayForm.jsx';
 import ContestFinance from './ContestFinance.jsx';
 
@@ -13,6 +14,39 @@ const TIER_DEFAULT_PRICES = {
   MEGA_JACKPOT: '1000',
 };
 const TICKET_PRICES = [10, 30, 50, 100, 200, 250, 300, 400, 500, 1000];
+
+function StartDelayFields({ creating = false }) {
+  return (
+    <fieldset className={creating ? 'min-w-0 sm:col-span-6' : 'min-w-0 w-80 max-w-full'}>
+      <legend className="mb-1 text-[10px] font-extrabold uppercase text-emerald-800">
+        Start in
+        <span className="ml-2 font-medium normal-case text-slate-600">
+          {creating ? '5 min if blank' : 'Leave blank to keep the current start'}
+        </span>
+      </legend>
+      <div className="grid grid-cols-3 gap-1.5">
+        {['hours', 'minutes', 'seconds'].map((unit, index) => (
+          <label
+            key={unit}
+            className="flex items-center gap-1 rounded-xl border border-emerald-300 bg-white px-2 focus-within:ring-2 focus-within:ring-emerald-500"
+          >
+            <input
+              name={`start_${unit}`}
+              aria-label={`Starts in ${unit}`}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step={1}
+              placeholder="0"
+              className="w-full min-w-0 py-2 text-xs font-bold text-slate-900 outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-[10px] font-bold text-emerald-800">{['Hrs', 'Min', 'Sec'][index]}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 export default function AdminDashboardView({ currency, onSettingsUpdated, addToast }) {
   const [activeTab, setActiveTab] = useState('rooms');
@@ -38,7 +72,6 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   const [newTier, setNewTier] = useState('SILVER');
   const [newTicketPrice, setNewTicketPrice] = useState('100');
   const [newMaxTickets, setNewMaxTickets] = useState('600');
-  const [newMins, setNewMins] = useState('5');
   const [newDrawInterval, setNewDrawInterval] = useState('6');
   const [roomTitles, setRoomTitles] = useState({});
 
@@ -132,7 +165,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
         tier: newTier,
         ticket_price: Number(newTicketPrice),
         max_tickets: Number(newMaxTickets),
-        starts_in_mins: Number(newMins),
+        starts_in_seconds: startDelaySeconds(new FormData(e.currentTarget)),
         draw_interval_sec: Number(newDrawInterval),
       });
       setNewTitle('');
@@ -168,15 +201,15 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
     const form = e.currentTarget;
     const fields = new FormData(form);
     const capacity = fields.get('capacity');
-    const startDelay = fields.get('start_delay');
-    if (!capacity && !startDelay) {
-      addToast('Enter a new ticket capacity or start delay.', 'error');
-      return;
-    }
     try {
+      const startDelay = startDelaySeconds(fields);
+      if (!capacity && startDelay === undefined) {
+        addToast('Enter a new ticket capacity or start delay.', 'error');
+        return;
+      }
       await saveRoom(roomId, {
         max_tickets: capacity ? Number(capacity) : undefined,
-        starts_in_mins: startDelay ? Number(startDelay) : undefined,
+        starts_in_seconds: startDelay,
       });
       form.reset();
       addToast('Contest settings saved.', 'success');
@@ -451,15 +484,15 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
           )}
           <form
             onSubmit={handleCreateRoom}
-            className="glass-card rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+            className="glass-card rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
           >
-            <h2 className="sm:col-span-6 font-display text-sm font-black text-slate-900">
+            <h2 className="sm:col-span-12 font-display text-sm font-black text-slate-900">
               Create Contest Pool
             </h2>
-            <p className="sm:col-span-6 text-xs text-slate-600">
+            <p className="sm:col-span-12 text-xs text-slate-600">
               All draws require 50% of tickets sold. At the scheduled start, rooms below the minimum are cancelled and players are refunded.
             </p>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-5">
               <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
                 Room Title *
               </label>
@@ -474,7 +507,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
               />
             </div>
 
-            <div>
+            <div className="sm:col-span-3">
               <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
                 Tier
               </label>
@@ -496,7 +529,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
               </select>
             </div>
 
-            <div>
+            <div className="sm:col-span-4">
               <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
                 Price (₹) &amp; Cap
               </label>
@@ -525,36 +558,23 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
               </div>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-extrabold text-emerald-800 uppercase mb-1">
-                Start (m) / Sec
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                <input
-                  id="admin-new-mins"
-                  type="number"
-                  min={1}
-                  max={60}
-                  required
-                  value={newMins}
-                  onChange={(e) => setNewMins(e.target.value)}
-                  aria-label="Starts in minutes"
-                  className="w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-300 text-xs font-bold"
-                />
-                <input
-                  type="number"
-                  min={2}
-                  value={newDrawInterval}
-                  onChange={(e) => setNewDrawInterval(e.target.value)}
-                  aria-label="Draw interval seconds"
-                  className="w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-300 text-xs font-bold"
-                />
-              </div>
-            </div>
+            <StartDelayFields creating />
+            <label className="sm:col-span-3 text-[10px] font-extrabold text-emerald-800 uppercase">
+              Seconds per ball
+              <input
+                type="number"
+                min={2}
+                max={2147483647}
+                required
+                value={newDrawInterval}
+                onChange={(e) => setNewDrawInterval(e.target.value)}
+                className="block mt-1 w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-slate-900"
+              />
+            </label>
 
             <button
               type="submit"
-              className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow"
+              className="sm:col-span-3 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow"
             >
               + Launch Room
             </button>
@@ -615,7 +635,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                   </div>
                   {r.status === 'UPCOMING' && (
                     <p className="text-[11px] text-slate-600">
-                      Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                      Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })}
                       {' · '}Minimum {r.min_tickets_to_start} tickets (50%)
                     </p>
                   )}
@@ -632,19 +652,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                           className="mt-1 block w-24 rounded-lg border border-slate-300 bg-white px-2 py-1.5"
                         />
                       </label>
-                      {r.status === 'UPCOMING' && (
-                        <label className="text-[11px] font-bold text-slate-700">
-                          Start in minutes
-                          <input
-                            name="start_delay"
-                            type="number"
-                            min={1}
-                            max={60}
-                            placeholder="1–60"
-                            className="mt-1 block w-24 rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-                          />
-                        </label>
-                      )}
+                      {r.status === 'UPCOMING' && <StartDelayFields />}
                       <button type="submit" className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800">
                         Save Pool Settings
                       </button>

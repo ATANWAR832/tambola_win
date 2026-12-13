@@ -26,6 +26,29 @@ function scheduledDraw(int $id): array
 $player = insert("INSERT INTO users (full_name, email, mobile, referral_code, deposit_balance, winning_balance)
                   VALUES ('Tester', 'tester@example.test', '1234567890', 'TEST', 15, 500)");
 $settings = ['title' => 'Test draw', 'max_tickets' => 10, 'ticket_price' => 10, 'auto_draw' => false];
+$timer = createRoom(['starts_in_seconds' => 420 * 3600, 'draw_interval_sec' => 420] + $settings);
+check(abs(roomTime($timer['starts_at']) - roomTime($timer['created_at']) - 420 * 3600) < 0.01, '420-hour start delay failed.');
+check((int) $timer['draw_interval_sec'] === 420, 'Draw interval should be independent of start delay.');
+check(amendRoom($timer['id'], ['max_tickets' => 20])['starts_at'] === $timer['starts_at'], 'Capacity change moved start time.');
+foreach ([
+    [['starts_in_mins' => 420], 25_200],
+    [['starts_in_seconds' => 3_600_000_001], 3_600_000_001],
+    [['starts_in_seconds' => 421], 421],
+] as [$changes, $seconds]) {
+    $before = microtime(true);
+    $updated = amendRoom($timer['id'], $changes);
+    $scheduled = roomTime($updated['starts_at']) - $seconds;
+    check($scheduled >= $before - 0.01 && $scheduled <= microtime(true) + 0.01, 'Reschedule delay mismatch.');
+}
+foreach ([0, -1, 1.5, 1000000000000] as $invalid) {
+    try {
+        amendRoom($timer['id'], ['starts_in_seconds' => $invalid]);
+        throw new RuntimeException('Invalid delay accepted.');
+    } catch (ApiError $error) {
+        check($error->status === 400, 'Invalid delay must return 400.');
+    }
+}
+
 $low = createRoom(['tier' => 'GOLD'] + $settings)['id'];
 buyTickets($low, $player, ['quantity' => 2]);
 buyTickets($low, $player, ['quantity' => 2]);

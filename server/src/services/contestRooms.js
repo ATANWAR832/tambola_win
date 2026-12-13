@@ -16,10 +16,10 @@ const AUTOMATIC_ROOM = {
 
 export async function createContestRoom(
   client,
-  { title, tier, ticket_price, max_tickets, starts_in_mins, draw_interval_sec, auto_draw },
+  { title, tier, ticket_price, max_tickets, starts_in_seconds, starts_in_mins, draw_interval_sec, auto_draw },
   { automatic = false } = {}
 ) {
-  const startsAt = new Date(Date.now() + starts_in_mins * 60_000);
+  const delaySeconds = starts_in_seconds ?? starts_in_mins * 60;
   const { prizes_config } = calculateRoomFinance(ticket_price, 0);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -28,11 +28,12 @@ export async function createContestRoom(
       `INSERT INTO contest_rooms (
         room_code, title, tier, ticket_price, max_tickets, starts_at, draw_interval_sec,
         auto_draw, prizes_config, auto_created, single_prize_per_player, dynamic_prizes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, TRUE, TRUE)
+      ) VALUES ($1, $2, $3, $4, $5, clock_timestamp() + $6::bigint * INTERVAL '1 second',
+                $7, $8, $9::jsonb, $10, TRUE, TRUE)
       ON CONFLICT (room_code) DO NOTHING
       RETURNING *`,
       [
-        roomCode, title, tier, ticket_price, max_tickets, startsAt,
+        roomCode, title, tier, ticket_price, max_tickets, delaySeconds,
         draw_interval_sec, auto_draw, JSON.stringify(prizes_config), automatic,
       ]
     );
