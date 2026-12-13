@@ -33,10 +33,21 @@ export function supportSettings(stored = {}) {
   return settings;
 }
 
+const SETTING_FIELDS = [
+  'whatsapp_enabled',
+  'whatsapp_number',
+  'telegram_enabled',
+  'telegram_handle',
+  'mega_jackpot_text',
+];
+
 /**
  * Validate and normalize admin support/banner settings before persisting.
  */
 export function buildSupportSettingsUpdate(body = {}, current = {}) {
+  if (!body || typeof body !== 'object' || !SETTING_FIELDS.some((field) => field in body)) {
+    throw Object.assign(new Error('No settings fields were received.'), { status: 400 });
+  }
   const base = supportSettings(current);
   const whatsappEnabled = Boolean(body?.whatsapp_enabled ?? base.whatsapp_enabled);
   const telegramEnabled = Boolean(body?.telegram_enabled ?? base.telegram_enabled);

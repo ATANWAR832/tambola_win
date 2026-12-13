@@ -185,6 +185,8 @@ function resolveSupportSettings(array $stored): array
 function supportSettings(?array $body = null): array
 {
     if ($body === null) return resolveSupportSettings(setting('support_widgets'));
+    $fields = ['whatsapp_enabled', 'whatsapp_number', 'telegram_enabled', 'telegram_handle', 'mega_jackpot_text'];
+    if (!array_intersect($fields, array_keys($body))) fail(400, 'No settings fields were received.');
     return atomic(function () use ($body): array {
         $current = resolveSupportSettings(lockSetting('support_widgets'));
         $rawWhatsapp = inputText($body, 'whatsapp_number', (string) ($current['whatsapp_number'] ?? '919876543210'), 32);

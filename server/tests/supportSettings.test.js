@@ -53,4 +53,5 @@ test('buildSupportSettingsUpdate normalizes formatted phone numbers and validate
     () => buildSupportSettingsUpdate({ whatsapp_enabled: false, telegram_enabled: true, telegram_handle: 'ab' }),
     /Telegram/
   );
+  assert.throws(() => buildSupportSettingsUpdate({}), /No settings fields/);
 });

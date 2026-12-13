@@ -338,11 +338,20 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       mega_jackpot_text: 'Live Tambola contests',
     });
 
-    const pubSettings = await apiJson('/api/public/settings');
-    assert.equal(pubSettings.status, 200);
-    assert.equal(pubSettings.data.settings.whatsapp_number, '+919354129334');
-    assert.equal(pubSettings.data.settings.telegram_enabled, false);
-    assert.equal(pubSettings.data.settings.mega_jackpot_text, 'Live Tambola contests');
+    const pubSettingsRes = await fetch(`${baseUrl}/api/public/settings`);
+    assert.equal(pubSettingsRes.status, 200);
+    assert.match(pubSettingsRes.headers.get('cache-control') || '', /no-store/i);
+    const pubSettingsData = await pubSettingsRes.json();
+    assert.equal(pubSettingsData.settings.whatsapp_number, '+919354129334');
+    assert.equal(pubSettingsData.settings.telegram_enabled, false);
+    assert.equal(pubSettingsData.settings.mega_jackpot_text, 'Live Tambola contests');
+
+    const emptyPut = await apiJson('/api/admin/settings', {
+      method: 'POST',
+      token: adminToken,
+      body: {},
+    });
+    assert.equal(emptyPut.status, 400);
 
     const savePut = await apiJson('/api/admin/settings', {
       method: 'PUT',

@@ -69,6 +69,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsFeedback, setSettingsFeedback] = useState(null);
+  const settingsVersionRef = useRef(0);
 
   // Room creation state
   const [newTitle, setNewTitle] = useState('');
@@ -110,7 +111,13 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
       setSelectedMerchants(result.selected_merchants || {});
       setTransactions(result.transactions);
     },
-    settings: async () => setSettings((await api.admin.getSettings()).settings),
+    settings: async () => {
+      const version = settingsVersionRef.current;
+      const result = await api.admin.getSettings();
+      if (settingsVersionRef.current === version) {
+        setSettings(result.settings);
+      }
+    },
   }, {
     onBusy: setRefreshing,
     onResult(key, error) {
@@ -353,8 +360,10 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   async function handleSaveSettings(nextSettings) {
     setSavingSettings(true);
     setSettingsFeedback(null);
+    settingsVersionRef.current += 1;
     try {
       const res = await api.admin.updateSettings(nextSettings);
+      settingsVersionRef.current += 1;
       setSettings(res.settings);
       onSettingsUpdated(res.settings);
       setSettingsFeedback({ type: 'success', message: 'Settings saved and live on the site!' });
