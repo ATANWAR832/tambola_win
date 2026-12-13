@@ -1,10 +1,11 @@
 import express from 'express';
-import crypto from 'crypto';
 import { pool, withTransaction } from '../db/pool.js';
 import { requireAdminAuth } from '../middleware/auth.js';
 import { signToken, verifyPassword, verifyTotpCode } from '../utils/crypto.js';
-import { buildPrizesConfig, TIER_DEFAULTS } from '../utils/tambola.js';
+import { buildPrizesConfig, minimumTicketsToStart, TIER_DEFAULTS } from '../utils/tambola.js';
 import { broadcastRoomEvent, callNextBallForRoom } from '../services/drawEngine.js';
+import { createContestRoom } from '../services/contestRooms.js';
+import { roomFinanceSummary, toPaise } from '../services/roomFinance.js';
 
 const router = express.Router();
 
@@ -84,7 +85,7 @@ router.get('/rooms', async (_req, res) => {
       rooms: rows.map((r) => ({
         ...r,
         ticket_price: Number(r.ticket_price),
-        prize_pool: Number(r.prize_pool),
+        ...roomFinanceSummary(r),
       })),
     });
   } catch (err) {
@@ -92,6 +93,17 @@ router.get('/rooms', async (_req, res) => {
     return res.status(500).json({ error: 'Failed to load rooms.' });
   }
 });
+
+// Older clients send whole minutes. An omitted delay leaves an existing schedule unchanged.
+function startDelaySeconds({ starts_in_seconds, starts_in_mins }) {
+  if (starts_in_seconds === undefined && starts_in_mins === undefined) return undefined;
+  const inMinutes = starts_in_seconds === undefined;
+  const value = inMinutes ? starts_in_mins : starts_in_seconds;
+  const amount = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isSafeInteger(amount) || amount < 1) return null;
+  const seconds = amount * (inMinutes ? 60 : 1);
+  return Date.now() + seconds * 1000 < Date.UTC(10000, 0, 1) ? seconds : null;
+}
 
 /**
  * POST /api/admin/rooms
@@ -102,9 +114,8 @@ router.post('/rooms', async (req, res) => {
       title,
       tier = 'SILVER',
       max_tickets = 600,
-      starts_in_mins = 5,
       ticket_price,
-      draw_interval_sec = 5,
+      draw_interval_sec = 6,
       auto_draw = true,
     } = req.body || {};
 
@@ -118,40 +129,114 @@ router.post('/rooms', async (req, res) => {
       return res.status(400).json({ error: 'Room title is required (min 3 chars).' });
     }
 
-    const price = Number(ticket_price) > 0 ? Number(ticket_price) : tierCfg.defaultPrice;
-    const maxTickets = Math.max(10, Math.min(2000, Number(max_tickets) || tierCfg.defaultMaxTickets));
-    const mins = Math.max(0, Number(starts_in_mins) || 0);
-    const status = mins === 0 ? 'LIVE' : 'UPCOMING';
-    const startsAt = new Date(Date.now() + mins * 60 * 1000);
-    const roomCode = `TWP-${crypto.randomInt(100, 999)}${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
-    const prizesConfig = buildPrizesConfig(price, maxTickets);
-    const totalPool = prizesConfig.reduce((acc, p) => acc + p.payout_per_winner * p.max_winners, 0);
+    const price = ticket_price === undefined ? tierCfg.defaultPrice : Number(ticket_price);
+    const maxTickets = Number(max_tickets);
+    const delay = startDelaySeconds(req.body || {});
+    const interval = Number(draw_interval_sec);
+    if (!Number.isFinite(price) || price <= 0 || price > 999_999_999.99 || toPaise(price) / 100 !== price) {
+      return res.status(400).json({ error: 'Set a positive ticket price with up to two decimal places.' });
+    }
+    if (!Number.isInteger(maxTickets) || maxTickets < 10 || maxTickets > 600) {
+      return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
+    }
+    if (delay === null) {
+      return res.status(400).json({ error: 'Enter a valid start delay of at least 1 second.' });
+    }
+    if (!Number.isInteger(interval) || interval < 2 || interval > 2_147_483_647) {
+      return res.status(400).json({ error: 'Enter a valid ball interval of at least 2 whole seconds.' });
+    }
 
-    const { rows } = await pool.query(
-      `INSERT INTO contest_rooms (
-        room_code, title, tier, ticket_price, max_tickets, prize_pool,
-        status, starts_at, draw_interval_sec, auto_draw, prizes_config
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
-      RETURNING *`,
-      [
-        roomCode,
-        cleanTitle,
-        cleanTier,
-        price,
-        maxTickets,
-        totalPool,
-        status,
-        startsAt,
-        Math.max(2, Number(draw_interval_sec) || 5),
-        Boolean(auto_draw),
-        JSON.stringify(prizesConfig),
-      ]
-    );
+    const room = await createContestRoom(pool, {
+      title: cleanTitle,
+      tier: cleanTier,
+      ticket_price: price,
+      max_tickets: maxTickets,
+      starts_in_seconds: delay ?? 300,
+      draw_interval_sec: interval,
+      auto_draw: Boolean(auto_draw),
+    });
 
-    return res.status(201).json({ room: rows[0] });
+    return res.status(201).json({ room });
   } catch (err) {
     console.error('Create room error:', err);
     return res.status(500).json({ error: 'Failed to create room.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/rooms/:id
+ * Update title, capacity, and/or start delay (starts_in_seconds / starts_in_mins) of an upcoming room.
+ */
+router.patch('/rooms/:id', async (req, res) => {
+  try {
+    const roomId = Number(req.params.id);
+    const { title, max_tickets } = req.body || {};
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    const capacity = max_tickets === undefined ? null : Number(max_tickets);
+    const delay = startDelaySeconds(req.body || {});
+
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) {
+      return res.status(400).json({ error: 'Invalid room ID.' });
+    }
+    if (title === undefined && capacity === null && delay === undefined) {
+      return res.status(400).json({ error: 'Enter a title, capacity, or start delay.' });
+    }
+    if (title !== undefined && cleanTitle.length < 3) {
+      return res.status(400).json({ error: 'Enter a room title of at least three characters.' });
+    }
+    if (capacity !== null && (!Number.isInteger(capacity) || capacity < 10 || capacity > 600)) {
+      return res.status(400).json({ error: 'Set a ticket capacity between 10 and 600.' });
+    }
+    if (delay === null) {
+      return res.status(400).json({ error: 'Enter a valid start delay of at least 1 second.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { rows: [room] } = await client.query('SELECT * FROM contest_rooms WHERE id = $1 FOR UPDATE', [roomId]);
+      if (!room) return { error: 'Room not found.', status: 404 };
+      if (capacity !== null && (['COMPLETED', 'CANCELLED'].includes(room.status) || capacity < room.tickets_sold)) {
+        return { error: 'Capacity must cover all tickets sold and the contest must still be open.', status: 409 };
+      }
+      if (capacity !== null && room.status === 'UPCOMING' && room.starts_at.getTime() <= Date.now()) {
+        return { error: 'The scheduled start time has passed.', status: 409 };
+      }
+      if (delay !== undefined && (room.status !== 'UPCOMING' || room.starts_at.getTime() <= Date.now())) {
+        return { error: 'Start time can only be changed before the contest begins.', status: 409 };
+      }
+
+      const canReprice = !room.dynamic_prizes && capacity !== null && room.status === 'UPCOMING' && room.tickets_sold === 0;
+      const prizes = canReprice
+        ? buildPrizesConfig(Number(room.ticket_price), capacity)
+        : null;
+      const prizePool = prizes?.reduce((sum, prize) => sum + prize.payout_per_winner * prize.max_winners, 0);
+
+      const { rows: [updated] } = await client.query(
+        `UPDATE contest_rooms
+         SET title = COALESCE($2, title),
+             max_tickets = COALESCE($3, max_tickets),
+             starts_at = COALESCE(clock_timestamp() + $4::bigint * INTERVAL '1 second', starts_at),
+             prizes_config = COALESCE($5::jsonb, prizes_config),
+             prize_pool = COALESCE($6, prize_pool)
+         WHERE id = $1
+         RETURNING *`,
+        [roomId, cleanTitle || null, capacity, delay, prizes ? JSON.stringify(prizes) : null, prizePool ?? null]
+      );
+      updated.min_tickets_to_start = minimumTicketsToStart(updated.max_tickets);
+      return { room: updated, prizesChanged: Boolean(prizes) };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+
+    const { title: nextTitle, max_tickets: nextCapacity, min_tickets_to_start, starts_at, prize_pool, prizes_config } = result.room;
+    const updates = { title: nextTitle, max_tickets: nextCapacity, min_tickets_to_start, starts_at, prize_pool: Number(prize_pool) };
+    if (result.prizesChanged) {
+      updates.prizes_config = prizes_config.map((prize) => ({ ...prize, claimed_count: 0 }));
+    }
+    broadcastRoomEvent(roomId, 'room_config', updates);
+    return res.json({ room: result.room });
+  } catch (err) {
+    console.error('Update room error:', err);
+    return res.status(500).json({ error: 'Failed to update room.' });
   }
 });
 
@@ -176,7 +261,11 @@ router.post('/rooms/:id/action', async (req, res) => {
 
     if (nextStatus) {
       const { rows } = await pool.query(
-        'UPDATE contest_rooms SET status = $1 WHERE id = $2 RETURNING *',
+        `UPDATE contest_rooms
+         SET status = $1,
+             finalized_at = CASE WHEN $1 = 'LIVE' AND dynamic_prizes THEN COALESCE(finalized_at, clock_timestamp()) ELSE finalized_at END
+         WHERE id = $2
+         RETURNING *`,
         [nextStatus, roomId]
       );
       if (rows.length === 0) return res.status(404).json({ error: 'Room not found.' });
@@ -185,6 +274,8 @@ router.post('/rooms/:id/action', async (req, res) => {
         status: rows[0].status,
         current_ball: rows[0].current_ball,
         called_numbers: rows[0].called_numbers,
+        finalized_at: rows[0].finalized_at,
+        sales_open: false,
       });
       return res.json({ room: rows[0] });
     }

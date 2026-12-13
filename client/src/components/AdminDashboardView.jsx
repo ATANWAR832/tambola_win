@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { formatMoney } from '../utils/currency.js';
 import { createAdminRefresh } from '../utils/adminRefresh.js';
-import { startDelaySeconds } from '../utils/roomTime.js';
+import { formatCountdown, startDelaySeconds } from '../utils/roomTime.js';
 import { TELEGRAM_HANDLE } from '../utils/supportLinks.js';
 import PaymentGatewayForm from './PaymentGatewayForm.jsx';
 import ContestFinance from './ContestFinance.jsx';
@@ -75,6 +75,7 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   const [newMaxTickets, setNewMaxTickets] = useState('600');
   const [newDrawInterval, setNewDrawInterval] = useState('6');
   const [roomTitles, setRoomTitles] = useState({});
+  const [nowMs, setNowMs] = useState(Date.now());
 
   // Users search & custom balance adjust state
   const [userSearch, setUserSearch] = useState('');
@@ -132,6 +133,13 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
   useEffect(() => {
     if (activeTab !== 'rooms') return;
 
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'rooms') return;
+
     let active = true;
     let timer;
     async function refreshRooms() {
@@ -160,16 +168,20 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
 
   async function handleCreateRoom(e) {
     e.preventDefault();
+    const form = e.currentTarget;
     try {
       await api.admin.createRoom({
         title: newTitle,
         tier: newTier,
         ticket_price: Number(newTicketPrice),
         max_tickets: Number(newMaxTickets),
-        starts_in_seconds: startDelaySeconds(new FormData(e.currentTarget)),
+        starts_in_seconds: startDelaySeconds(new FormData(form)),
         draw_interval_sec: Number(newDrawInterval),
       });
       setNewTitle('');
+      for (const field of ['start_hours', 'start_minutes', 'start_seconds']) {
+        if (form.elements[field]) form.elements[field].value = '';
+      }
       addToast('Contest room launched!', 'success');
       await loadAll();
     } catch (err) {
@@ -636,7 +648,8 @@ export default function AdminDashboardView({ currency, onSettingsUpdated, addToa
                   </div>
                   {r.status === 'UPCOMING' && (
                     <p className="text-[11px] text-slate-600">
-                      Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })}
+                      Starts in <strong className="font-mono text-emerald-800">{formatCountdown(r.starts_at, nowMs)}</strong>
+                      {' · '}Scheduled for {new Date(r.starts_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })}
                       {' · '}Minimum {r.min_tickets_to_start} tickets (50%)
                     </p>
                   )}

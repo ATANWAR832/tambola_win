@@ -137,6 +137,54 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(me.data.user.deposit_balance, 550);
   });
 
+  it('schedules and reschedules rooms with unlimited hours, minutes, and seconds', async () => {
+    const sentCreate = Date.now();
+    const createRes = await apiJson('/api/admin/rooms', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        title: 'Unlimited Timer Contest',
+        starts_in_seconds: 12334 * 60,
+        draw_interval_sec: 6,
+      },
+    });
+    assert.equal(createRes.status, 201);
+    const timerRoom = createRes.data.room;
+
+    try {
+      const baseCreate = Date.parse(timerRoom.starts_at) - 12334 * 60_000;
+      assert.ok(baseCreate >= sentCreate - 500 && baseCreate <= Date.now() + 500);
+
+      for (const [body, expectedSeconds] of [
+        [{ starts_in_seconds: 420 * 3600 }, 420 * 3600],
+        [{ starts_in_seconds: 3_600_000_001 }, 3_600_000_001],
+        [{ starts_in_mins: 420 }, 25_200],
+        [{ starts_in_seconds: 421 }, 421],
+      ]) {
+        const sentUpdate = Date.now();
+        const upd = await apiJson(`/api/admin/rooms/${timerRoom.id}`, {
+          method: 'PATCH',
+          token: adminToken,
+          body,
+        });
+        assert.equal(upd.status, 200);
+        const baseUpd = Date.parse(upd.data.room.starts_at) - expectedSeconds * 1000;
+        assert.ok(baseUpd >= sentUpdate - 500 && baseUpd <= Date.now() + 500);
+      }
+
+      for (const bad of [0, -1, 1.5, 1e12]) {
+        const badRes = await apiJson(`/api/admin/rooms/${timerRoom.id}`, {
+          method: 'PATCH',
+          token: adminToken,
+          body: { starts_in_seconds: bad },
+        });
+        assert.equal(badRes.status, 400);
+      }
+    } finally {
+      await pool.query('DELETE FROM contest_rooms WHERE id = $1', [timerRoom.id]);
+    }
+  });
+
   it('creates room, buys valid tickets, rejects bogus claim, calls numbers, and credits valid claim', async () => {
     const createRoom = await apiJson('/api/admin/rooms', {
       method: 'POST',
@@ -144,8 +192,8 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       body: {
         title: 'E2E Test Arena',
         tier: 'STARTER',
-        max_tickets: 100,
-        starts_in_mins: 0,
+        max_tickets: 10,
+        starts_in_seconds: 300,
         auto_draw: false,
       },
     });
@@ -163,6 +211,21 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     const ticket = buy.data.tickets[0];
     assert.equal(isValidTambolaGrid(ticket.grid), true);
     assert.equal(buy.data.balances.deposit_balance, 500);
+
+    // Reach 50% minimum (5 of 10 tickets) and start draw
+    const buyMore = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
+      method: 'POST',
+      token: playerToken,
+      body: { quantity: 4 },
+    });
+    assert.equal(buyMore.status, 201);
+    const startRes = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'START' },
+    });
+    assert.equal(startRes.status, 200);
+    assert.equal(startRes.data.room.status, 'LIVE');
 
     // Bogus claim before numbers are called must fail
     const bogus = await apiJson(`/api/rooms/${createdRoomId}/claim`, {
