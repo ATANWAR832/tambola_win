@@ -7,6 +7,12 @@ const PATTERNS = [
     ['FOUR_CORNERS', 'Four Corners', 6], ['EARLY_FIVE', 'Early Five', 5], ['LUCKY_STAR', 'Lucky Star', 6],
 ];
 const ROOM_PRICES = ['STARTER' => 50, 'SILVER' => 100, 'GOLD' => 250, 'DIAMOND' => 500, 'MEGA_JACKPOT' => 1000];
+const REFERRAL_COMMISSION_PERCENT = 5;
+
+function referralCommissionPaise(int $costPaise): int
+{
+    return $costPaise > 0 ? intdiv($costPaise * REFERRAL_COMMISSION_PERCENT + 50, 100) : 0;
+}
 
 function finance(int $price, int $count): array
 {
@@ -213,6 +219,20 @@ function buyTickets(int $id, int $userId, array $body): array
         }
         sql('UPDATE contest_rooms SET tickets_sold = ?, total_collection = ?, merchant_commission = ?, prize_pool = ?, prizes_config = ? WHERE id = ?',
             [$sold, money($collection), money($commission), money($pool), json($prizes), $id]);
+        $referrerId = isset($user['referred_by_user_id']) ? (int) $user['referred_by_user_id'] : 0;
+        $referralCommission = $referrerId > 0 && $referrerId !== $userId ? referralCommissionPaise($cost) : 0;
+        if ($referralCommission > 0) {
+            $referrer = row('SELECT id, status FROM users WHERE id = ? FOR UPDATE', [$referrerId]);
+            if ($referrer && $referrer['status'] === 'ACTIVE') {
+                sql('UPDATE users SET deposit_balance = deposit_balance + ? WHERE id = ?',
+                    [money($referralCommission), $referrerId]);
+                $note = sprintf('5%% ticket commission from %s (%d ticket%s in %s)',
+                    $user['full_name'], $quantity, $quantity === 1 ? '' : 's', $room['room_code']);
+                sql("INSERT INTO wallet_transactions (user_id, room_id, txn_type, rail, amount, reference_code, status, admin_note)
+                     VALUES (?, ?, 'REFERRAL_BONUS', 'INTERNAL', ?, ?, 'COMPLETED', ?)",
+                    [$referrerId, $id, money($referralCommission), $user['referral_code'], $note]);
+            }
+        }
         return [['tickets' => $tickets, 'room' => roomView(lockedRoom($id)), 'balances' => walletBalances(walletUser($userId))], 201];
     });
 }
