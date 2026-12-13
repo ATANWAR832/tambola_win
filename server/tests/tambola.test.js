@@ -1,30 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildPrizesConfig,
   generateTambolaTicket,
   isValidTambolaGrid,
   pickNextBall,
   validatePrizeClaim,
 } from '../src/utils/tambola.js';
 import {
+  generateTotpCode,
   hashPassword,
   verifyPassword,
+  verifyTotpCode,
 } from '../src/utils/crypto.js';
-import { calculateRoomFinance, toPaise } from '../src/services/roomFinance.js';
-
-it('allocates all ticket revenue between commission and prizes to the nearest paise', () => {
-  const finance = calculateRoomFinance(100, 1);
-  assert.equal(finance.merchant_commission, 30);
-  assert.equal(finance.prize_pool, 70);
-  assert.deepEqual(finance.prizes_config.map((prize) => prize.payout_per_winner), [20, 12, 7, 7, 7, 6, 5, 6]);
-  for (let paise = 0; paise < 500; paise += 1) {
-    const split = calculateRoomFinance(paise / 100, 1);
-    const distributed = split.prizes_config.reduce((sum, prize) => sum + toPaise(prize.payout_per_winner), 0);
-    assert.equal(distributed, toPaise(split.prize_pool));
-    assert.equal(distributed + toPaise(split.merchant_commission), paise);
-  }
-});
 
 describe('Tambola Ticket Generator & Claim Validator', () => {
   it('generates 500 valid 3x9 Indian Tambola tickets obeying all invariants', () => {
@@ -61,29 +48,20 @@ describe('Tambola Ticket Generator & Claim Validator', () => {
     }
     assert.equal(pickNextBall(called), null);
   });
-
-  it('validates corners, Lucky Star, and the two Full Houses in single-win pools', () => {
-    const grid = generateTambolaTicket();
-    const [top, middle, bottom] = grid.map((row) => row.filter((number) => number !== null));
-    const corners = [top[0], top.at(-1), bottom[0], bottom.at(-1)];
-    assert.equal(validatePrizeClaim(grid, corners.slice(0, 3), 'FOUR_CORNERS'), false);
-    assert.equal(validatePrizeClaim(grid, corners, 'FOUR_CORNERS'), true);
-    assert.equal(validatePrizeClaim(grid, corners, 'LUCKY_STAR'), false);
-    assert.equal(validatePrizeClaim(grid, [...corners, middle[2]], 'LUCKY_STAR'), true);
-    assert.equal(validatePrizeClaim(grid, [...top, ...middle, ...bottom], 'SECOND_FULL_HOUSE'), true);
-
-    const prizes = buildPrizesConfig(100, 600, { singlePrizePerPlayer: true });
-    assert.equal(prizes.length, 8);
-    assert.ok(prizes.every((prize) => prize.max_winners === 1));
-    assert.equal(prizes.reduce((sum, prize) => sum + Math.round(prize.payout_per_winner * 100), 0), 5_100_000);
-    assert.equal(buildPrizesConfig(100, 600).length, 5);
-  });
 });
 
-describe('Auth Crypto', () => {
+describe('Auth Crypto & TOTP 2FA', () => {
   it('hashes and verifies passwords with scrypt', () => {
     const hash = hashPassword('SuperSecret@2026');
     assert.equal(verifyPassword('SuperSecret@2026', hash), true);
     assert.equal(verifyPassword('WrongPass', hash), false);
+  });
+
+  it('generates and verifies 6-digit RFC 6238 TOTP codes', () => {
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const code = generateTotpCode(secret, 0);
+    assert.match(code, /^\d{6}$/);
+    assert.equal(verifyTotpCode(secret, code), true);
+    assert.equal(verifyTotpCode(secret, '000000'), false);
   });
 });

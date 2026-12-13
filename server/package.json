@@ -7,20 +7,16 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "db:setup": "node src/db/seed.js",
+    "admin:totp": "node -e \"import('dotenv').then(async d=>{d.config();const c=await import('./src/utils/crypto.js');console.log(c.generateTotpCode(process.env.ADMIN_TOTP_SECRET||'JBSWY3DPEHPK3PXP'))})\"",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
-    "express-rate-limit": "^8.7.6",
-    "firebase-admin": "^14.6.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",
     "tambolawin": "file:.."
-  },
-  "overrides": {
-    "@firebase/database-types": "1.0.22"
   }
 }

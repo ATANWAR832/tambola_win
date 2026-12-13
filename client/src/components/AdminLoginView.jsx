@@ -4,6 +4,7 @@ import { api, setAdminToken } from '../api/client.js';
 export default function AdminLoginView({ onAdminAuthenticated, onBackToPlayer, addToast }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -15,6 +16,7 @@ export default function AdminLoginView({ onAdminAuthenticated, onBackToPlayer, a
       const res = await api.admin.login({
         username,
         password,
+        totp_code: totpCode,
       });
       setAdminToken(res.token);
       onAdminAuthenticated(res.admin);
@@ -77,6 +79,25 @@ export default function AdminLoginView({ onAdminAuthenticated, onBackToPlayer, a
             />
           </div>
 
+          <div>
+            <label
+              htmlFor="admin-login-2fa"
+              className="block text-[11px] font-extrabold text-slate-700 uppercase tracking-wide mb-1"
+            >
+              GOOGLE AUTHENTICATOR 6-DIGIT CODE
+            </label>
+            <input
+              id="admin-login-2fa"
+              type="text"
+              required
+              maxLength={6}
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+              placeholder="654321"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono font-black tracking-widest outline-none focus:border-slate-900"
+            />
+          </div>
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2">
               <i className="fa-solid fa-circle-exclamation shrink-0" />
@@ -89,7 +110,7 @@ export default function AdminLoginView({ onAdminAuthenticated, onBackToPlayer, a
             disabled={loading}
             className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-display font-extrabold text-sm shadow-lg transition disabled:opacity-60"
           >
-            {loading ? 'Signing in...' : 'Sign in'}
+            {loading ? 'Verifying...' : 'Unlock Admin Control Panel'}
           </button>
         </form>
 
