@@ -50,6 +50,7 @@ async function request(path, { method = 'GET', body, token } = {}) {
 export const api = {
   public: {
     getSettings: () => request('/api/public/settings'),
+    getWinners: () => request('/api/public/winners'),
   },
   auth: {
     register: (payload) => request('/api/auth/register', { method: 'POST', body: payload }),

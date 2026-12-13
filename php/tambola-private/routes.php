@@ -24,6 +24,14 @@ function routeApi(string $method, string $path): never
             respond(['ok' => true, 'service' => 'tambolawin-api', 'timestamp' => iso(stamp())]);
         case 'GET /api/public/settings':
             respond(['settings' => supportSettings()]);
+        case 'GET /api/public/winners':
+            $claims = rows('SELECT c.id, c.prize_label, c.payout_amount, c.claimed_at, u.full_name AS winner_name, r.title AS room_title
+                FROM prize_claims c JOIN users u ON u.id = c.user_id JOIN contest_rooms r ON r.id = c.room_id
+                ORDER BY c.id DESC LIMIT 20');
+            respond(['winners' => array_map(static function (array $row): array {
+                $row['payout_amount'] = (float) $row['payout_amount'];
+                return dates($row, ['claimed_at']);
+            }, $claims)]);
         case 'POST /api/auth/register':
             limitRequests('registration', 20, 900);
             $hash = passwordDigest(passwordInput($body['password'] ?? null));

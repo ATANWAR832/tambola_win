@@ -19,6 +19,8 @@ import AdminDashboardView from './components/AdminDashboardView.jsx';
 import FloatingSupport from './components/FloatingSupport.jsx';
 import Footer from './components/Footer.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
+import WinnerTicker from './components/WinnerTicker.jsx';
+import { DEFAULT_WHATSAPP_NUMBER, TELEGRAM_HANDLE } from './utils/supportLinks.js';
 
 function isAdminPath() {
   return window.location.pathname.replace(/\/+$/, '') === '/admin';
@@ -32,7 +34,13 @@ export default function App() {
   const [rooms, setRooms] = useState([]);
   const [activeRoomId, setActiveRoomId] = useState(null);
   const [walletOpening, setWalletOpening] = useState(null);
-  const [publicSettings, setPublicSettings] = useState({});
+  const [publicSettings, setPublicSettings] = useState({
+    whatsapp_enabled: true,
+    whatsapp_number: DEFAULT_WHATSAPP_NUMBER,
+    telegram_enabled: true,
+    telegram_handle: TELEGRAM_HANDLE,
+  });
+  const [winnerRefreshSignal, setWinnerRefreshSignal] = useState(0);
   const [toasts, setToasts] = useState([]);
   const [booting, setBooting] = useState(true);
 
@@ -151,6 +159,7 @@ export default function App() {
 
   const handleUpdateBalances = useCallback((balances) => {
     if (!balances) return;
+    setWinnerRefreshSignal((n) => n + 1);
     setUser((prev) =>
       prev
         ? {
@@ -206,6 +215,10 @@ export default function App() {
         onLogoutAdmin={handleLogoutAdmin}
         activeRoomId={activeRoomId}
       />
+
+      {!booting && user && !admin && activeView !== 'admin-login' && activeView !== 'admin-dashboard' && (
+        <WinnerTicker currency={currency} refreshSignal={winnerRefreshSignal} />
+      )}
 
       <main className={`flex-1 w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20 ${activeView === 'lobby' ? 'max-w-[88rem]' : 'max-w-7xl'}`}>
         {booting ? (

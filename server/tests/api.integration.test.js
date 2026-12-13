@@ -250,6 +250,11 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(validClaim.status, 201);
     assert.ok(validClaim.data.balances.winning_balance > 0);
 
+    const winnersFeed = await apiJson('/api/public/winners');
+    assert.equal(winnersFeed.status, 200);
+    assert.ok(Array.isArray(winnersFeed.data.winners));
+    assert.ok(winnersFeed.data.winners.some((w) => w.prize_label === 'Top Line' && w.payout_amount > 0));
+
     // Admin overview, users, finance merchant CRUD, support & settings checks
     const overview = await apiJson('/api/admin/overview', { token: adminToken });
     assert.equal(overview.status, 200);

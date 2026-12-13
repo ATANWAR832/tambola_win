@@ -99,3 +99,28 @@ main:has(#admin-tab-contest-finance) ~ #floating-support {
 .animate-dice-right {
   animation: diceJumpRight 3.8s ease-in-out infinite;
 }
+
+@keyframes winnerTickerScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.winner-ticker-track {
+  display: flex;
+  width: max-content;
+  animation: winnerTickerScroll 34s linear infinite;
+}
+
+.winner-ticker-wrap:hover .winner-ticker-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .winner-ticker-track {
+    animation: none;
+  }
+}

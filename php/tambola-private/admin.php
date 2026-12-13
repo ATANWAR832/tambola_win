@@ -167,7 +167,7 @@ function telegramHandle(string $value): string
 
 function resolveSupportSettings(array $stored): array
 {
-    $settings = $stored + ['whatsapp_enabled' => false, 'whatsapp_number' => '', 'telegram_enabled' => true,
+    $settings = $stored + ['whatsapp_enabled' => true, 'whatsapp_number' => '919876543210', 'telegram_enabled' => true,
         'telegram_handle' => 'tambola_win', 'mega_jackpot_text' => 'Live Tambola contests'];
     $handle = telegramHandle($settings['telegram_handle']);
     // Upgrade the previous support pair until the next admin save persists the new settings.
