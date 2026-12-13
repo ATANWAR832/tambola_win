@@ -11,7 +11,18 @@ const PRIZES = [
   ['LUCKY_STAR', 'Lucky Star', 6],
 ];
 
+export const REFERRAL_COMMISSION_PERCENT = 5;
+
 export const toPaise = (amount) => Math.round(Number(amount) * 100);
+
+/**
+ * Compute the referrer's 5% commission in integer paise using half-up rounding.
+ */
+export function calculateReferralCommissionPaise(totalCostPaise) {
+  const cost = Number(totalCostPaise);
+  if (!Number.isFinite(cost) || cost <= 0) return 0;
+  return Math.floor((cost * REFERRAL_COMMISSION_PERCENT + 50) / 100);
+}
 
 export function calculateRoomFinance(ticketPrice, ticketsSold) {
   const collection = toPaise(ticketPrice) * ticketsSold;

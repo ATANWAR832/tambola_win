@@ -10,10 +10,10 @@ import {
   verifyPassword,
 } from '../utils/crypto.js';
 import { requirePlayerAuth } from '../middleware/auth.js';
+import { REFERRAL_COMMISSION_PERCENT } from '../services/roomFinance.js';
 
 const router = express.Router();
 
-const REFERRAL_SIGNUP_BONUS = 50;
 let firebaseAuth;
 
 function sanitizeUser(row) {
@@ -76,45 +76,24 @@ async function createPlayer(client, profile, passwordHash, firebaseIdentity = nu
     referrerId = refResult.rows[0].id;
   }
 
-  const startingDeposit = referrerId ? REFERRAL_SIGNUP_BONUS : 0;
   let newUser;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const { rows } = await client.query(
       `INSERT INTO users (
         full_name, email, country_code, mobile, password_hash,
         referral_code, referred_by_user_id, deposit_balance, firebase_google_identity
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)
       ON CONFLICT (referral_code) DO NOTHING
       RETURNING *`,
       [
         profile.fullName, profile.email, profile.countryCode, profile.mobile, passwordHash,
-        generateReferralCode(), referrerId, startingDeposit, firebaseIdentity,
+        generateReferralCode(), referrerId, firebaseIdentity,
       ]
     );
     [newUser] = rows;
     if (newUser) break;
   }
   if (!newUser) throw authError(503, 'Could not assign a referral code. Please try again.');
-
-  if (referrerId) {
-    await client.query(
-      'UPDATE users SET deposit_balance = deposit_balance + $1 WHERE id = $2',
-      [REFERRAL_SIGNUP_BONUS, referrerId]
-    );
-    await client.query(
-      `INSERT INTO wallet_transactions (user_id, txn_type, rail, amount, reference_code, status, admin_note)
-       VALUES ($1, 'REFERRAL_BONUS', 'INTERNAL', $2, $3, 'COMPLETED', $4),
-              ($5, 'REFERRAL_BONUS', 'INTERNAL', $2, $3, 'COMPLETED', $6)`,
-      [
-        referrerId,
-        REFERRAL_SIGNUP_BONUS,
-        newUser.referral_code,
-        `Referral signup bonus from ${newUser.full_name}`,
-        newUser.id,
-        `Welcome bonus for using referral code ${profile.referralCode}`,
-      ]
-    );
-  }
 
   return newUser;
 }
@@ -326,7 +305,25 @@ router.get('/me', requirePlayerAuth, async (req, res) => {
   try {
     const [referralsRes, statsRes, ticketsRes] = await Promise.all([
       pool.query(
-        `SELECT id, full_name, created_at FROM users WHERE referred_by_user_id = $1 ORDER BY created_at DESC`,
+        `SELECT u.id, u.full_name, u.created_at,
+                COALESCE(c.commission_earned, 0)::numeric AS commission_earned,
+                COALESCE(t.tickets_bought, 0)::int AS tickets_bought
+         FROM users u
+         LEFT JOIN (
+           SELECT reference_code, SUM(amount) AS commission_earned
+           FROM wallet_transactions
+           WHERE user_id = $1 AND txn_type = 'REFERRAL_BONUS' AND status = 'COMPLETED'
+           GROUP BY reference_code
+         ) c ON c.reference_code = u.referral_code
+         LEFT JOIN (
+           SELECT tk.user_id, COUNT(*) AS tickets_bought
+           FROM tickets tk
+           JOIN users ru ON ru.id = tk.user_id
+           WHERE ru.referred_by_user_id = $1
+           GROUP BY tk.user_id
+         ) t ON t.user_id = u.id
+         WHERE u.referred_by_user_id = $1
+         ORDER BY u.created_at DESC`,
         [req.user.id]
       ),
       pool.query(
@@ -348,16 +345,26 @@ router.get('/me', requirePlayerAuth, async (req, res) => {
       ),
     ]);
 
+    const referrals = referralsRes.rows.map((row) => ({
+      ...row,
+      commission_earned: Number(row.commission_earned),
+    }));
+    const totalReferralCommissionPaise = referrals.reduce(
+      (sum, row) => sum + Math.round(row.commission_earned * 100),
+      0
+    );
+
     return res.json({
       user: sanitizeUser(req.user),
       stats: {
         total_tickets: statsRes.rows[0].total_tickets,
         total_wins: statsRes.rows[0].total_wins,
         total_winnings: Number(statsRes.rows[0].total_winnings),
-        referral_count: referralsRes.rows.length,
-        referral_bonus_each: REFERRAL_SIGNUP_BONUS,
+        referral_count: referrals.length,
+        referral_commission_pct: REFERRAL_COMMISSION_PERCENT,
+        total_referral_commission: totalReferralCommissionPaise / 100,
       },
-      referrals: referralsRes.rows,
+      referrals,
       recent_tickets: ticketsRes.rows,
     });
   } catch (err) {

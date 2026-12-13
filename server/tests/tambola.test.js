@@ -12,6 +12,7 @@ import {
   verifyPassword,
   verifyTotpCode,
 } from '../src/utils/crypto.js';
+import { calculateReferralCommissionPaise } from '../src/services/roomFinance.js';
 
 describe('Tambola Ticket Generator & Claim Validator', () => {
   it('generates 500 valid 3x9 Indian Tambola tickets obeying all invariants', () => {
@@ -63,5 +64,17 @@ describe('Auth Crypto & TOTP 2FA', () => {
     assert.match(code, /^\d{6}$/);
     assert.equal(verifyTotpCode(secret, code), true);
     assert.equal(verifyTotpCode(secret, '000000'), false);
+  });
+});
+
+describe('Referral Commission Math', () => {
+  it('computes 5% commission in integer paise with half-up rounding', () => {
+    assert.equal(calculateReferralCommissionPaise(5000), 250);
+    assert.equal(calculateReferralCommissionPaise(10000), 500);
+    assert.equal(calculateReferralCommissionPaise(20000), 1000);
+    assert.equal(calculateReferralCommissionPaise(10), 1);
+    assert.equal(calculateReferralCommissionPaise(9), 0);
+    assert.equal(calculateReferralCommissionPaise(0), 0);
+    assert.equal(calculateReferralCommissionPaise(-500), 0);
   });
 });

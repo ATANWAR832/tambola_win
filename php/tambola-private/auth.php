@@ -149,13 +149,8 @@ function createPlayer(array $body, ?string $passwordHash, ?string $google = null
         $code = 'TWP' . strtoupper(bin2hex(random_bytes(4)));
         try {
             $id = insert('INSERT INTO users (full_name, email, country_code, mobile, password_hash, referral_code,
-                referred_by_user_id, deposit_balance, firebase_google_identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [$name, $email, $country, $mobile, $passwordHash, $code, $referrer['id'] ?? null, $referrer ? 50 : 0, $google]);
-            if ($referrer) {
-                sql('UPDATE users SET deposit_balance = deposit_balance + 50 WHERE id = ?', [$referrer['id']]);
-                walletEntry((int) $referrer['id'], 'REFERRAL_BONUS', 5000, $code, 'Referral signup bonus');
-                walletEntry($id, 'REFERRAL_BONUS', 5000, $code, 'Welcome referral bonus');
-            }
+                referred_by_user_id, deposit_balance, firebase_google_identity) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)',
+                [$name, $email, $country, $mobile, $passwordHash, $code, $referrer['id'] ?? null, $google]);
             return walletUser($id);
         } catch (PDOException $error) {
             if (!duplicate($error)) throw $error;
@@ -294,16 +289,46 @@ function googleSignIn(array $body): array
 
 function playerProfile(array $user): array
 {
-    $id = $user['id'];
-    $referrals = rows('SELECT id, full_name, created_at FROM users WHERE referred_by_user_id = ? ORDER BY id DESC', [$id]);
+    $id = (int) $user['id'];
+    $referrals = rows(
+        "SELECT u.id, u.full_name, u.created_at,
+                COALESCE(c.commission_earned, 0) AS commission_earned,
+                COALESCE(t.tickets_bought, 0) AS tickets_bought
+         FROM users u
+         LEFT JOIN (
+           SELECT reference_code, SUM(amount) AS commission_earned
+           FROM wallet_transactions
+           WHERE user_id = ? AND txn_type = 'REFERRAL_BONUS' AND status = 'COMPLETED'
+           GROUP BY reference_code
+         ) c ON c.reference_code = u.referral_code
+         LEFT JOIN (
+           SELECT tk.user_id, COUNT(*) AS tickets_bought
+           FROM tickets tk
+           INNER JOIN users ru ON ru.id = tk.user_id
+           WHERE ru.referred_by_user_id = ?
+           GROUP BY tk.user_id
+         ) t ON t.user_id = u.id
+         WHERE u.referred_by_user_id = ?
+         ORDER BY u.id DESC",
+        [$id, $id, $id]
+    );
+    $totalCommissionCents = 0;
+    $referrals = array_map(static function (array $row) use (&$totalCommissionCents): array {
+        $cents = paise($row['commission_earned']);
+        $totalCommissionCents += $cents;
+        $row['commission_earned'] = (float) money($cents);
+        $row['tickets_bought'] = (int) $row['tickets_bought'];
+        return dates($row);
+    }, $referrals);
     $tickets = rows('SELECT t.id, t.ticket_code, t.room_id, t.created_at, r.room_code, r.title AS room_title,
         r.status AS room_status, r.ticket_price FROM tickets t JOIN contest_rooms r ON r.id = t.room_id
         WHERE t.user_id = ? ORDER BY t.id DESC LIMIT 25', [$id]);
     $wins = row('SELECT COUNT(*) AS total_wins, COALESCE(SUM(payout_amount), 0) AS total_winnings FROM prize_claims WHERE user_id = ?', [$id]);
-    return ['user' => userView($user), 'referrals' => array_map(dates(...), $referrals),
+    return ['user' => userView($user), 'referrals' => $referrals,
         'recent_tickets' => array_map(dates(...), $tickets), 'stats' => [
             'total_tickets' => (int) row('SELECT COUNT(*) AS count FROM tickets WHERE user_id = ?', [$id])['count'],
             'total_wins' => (int) $wins['total_wins'], 'total_winnings' => (float) $wins['total_winnings'],
-            'referral_count' => count($referrals), 'referral_bonus_each' => 50,
+            'referral_count' => count($referrals), 'referral_commission_pct' => 5,
+            'total_referral_commission' => (float) money($totalCommissionCents),
         ]];
 }

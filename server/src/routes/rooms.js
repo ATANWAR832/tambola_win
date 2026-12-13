@@ -4,7 +4,7 @@ import { pool, withTransaction } from '../db/pool.js';
 import { optionalPlayerAuth, requirePlayerAuth } from '../middleware/auth.js';
 import { generateTambolaTicket, validatePrizeClaim } from '../utils/tambola.js';
 import { broadcastRoomEvent, subscribeRoomStream } from '../services/drawEngine.js';
-import { calculateRoomFinance, roomFinanceSummary, toPaise } from '../services/roomFinance.js';
+import { calculateReferralCommissionPaise, calculateRoomFinance, roomFinanceSummary, toPaise } from '../services/roomFinance.js';
 
 const router = express.Router();
 const isId = (id) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
@@ -251,7 +251,7 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
       }
 
       const userRes = await client.query(
-        'SELECT deposit_balance, winning_balance, status FROM users WHERE id = $1 FOR UPDATE',
+        'SELECT deposit_balance, winning_balance, status, referred_by_user_id, referral_code, full_name FROM users WHERE id = $1 FOR UPDATE',
         [req.user.id]
       );
       const user = userRes.rows[0];
@@ -311,6 +311,33 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
          RETURNING *`,
         [sold, roomId, finance.total_collection, finance.merchant_commission, finance.prize_pool, JSON.stringify(finance.prizes_config)]
       );
+
+      const referralCommissionPaise =
+        user.referred_by_user_id && user.referred_by_user_id !== req.user.id
+          ? calculateReferralCommissionPaise(totalCost)
+          : 0;
+      if (referralCommissionPaise > 0) {
+        const refRes = await client.query(
+          `UPDATE users
+           SET deposit_balance = deposit_balance + $1
+           WHERE id = $2 AND status = 'ACTIVE'
+           RETURNING id`,
+          [referralCommissionPaise / 100, user.referred_by_user_id]
+        );
+        if (refRes.rowCount > 0) {
+          await client.query(
+            `INSERT INTO wallet_transactions (user_id, room_id, txn_type, rail, amount, reference_code, status, admin_note)
+             VALUES ($1, $2, 'REFERRAL_BONUS', 'INTERNAL', $3, $4, 'COMPLETED', $5)`,
+            [
+              user.referred_by_user_id,
+              roomId,
+              referralCommissionPaise / 100,
+              user.referral_code,
+              `5% ticket commission from ${user.full_name} (${quantity} ticket${quantity === 1 ? '' : 's'} in ${room.room_code})`,
+            ]
+          );
+        }
+      }
 
       return {
         tickets: newTickets,

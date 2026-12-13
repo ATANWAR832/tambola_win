@@ -17,8 +17,10 @@ import { isValidTambolaGrid } from '../src/utils/tambola.js';
 let server;
 let baseUrl;
 let createdUserId;
+let createdUserReferralCode;
 let createdRoomId;
 let playerToken;
+let referrerToken;
 let adminToken;
 let demoUserDepositBefore;
 
@@ -39,6 +41,11 @@ before(async () => {
 after(async () => {
   if (createdRoomId) {
     await pool.query('DELETE FROM contest_rooms WHERE id = $1', [createdRoomId]);
+  }
+  if (createdUserReferralCode) {
+    await pool.query("DELETE FROM wallet_transactions WHERE reference_code = $1 AND txn_type = 'REFERRAL_BONUS'", [
+      createdUserReferralCode,
+    ]);
   }
   if (createdUserId) {
     await pool.query('DELETE FROM users WHERE id = $1', [createdUserId]);
@@ -98,9 +105,18 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     });
     assert.equal(reg.status, 201);
     assert.ok(reg.data.token);
-    assert.equal(reg.data.user.deposit_balance, 50); // Referral bonus
+    assert.equal(reg.data.user.deposit_balance, 0); // No signup bonus on referral registration
     createdUserId = reg.data.user.id;
+    createdUserReferralCode = reg.data.user.referral_code;
     playerToken = reg.data.token;
+
+    const demoLogin = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'player@tambolawin.com', password: 'Player@123' },
+    });
+    assert.equal(demoLogin.status, 200);
+    referrerToken = demoLogin.data.token;
+    assert.equal(demoLogin.data.user.deposit_balance, demoUserDepositBefore); // Referrer receives nothing at signup
 
     // Submit deposit request
     const dep = await apiJson('/api/wallet/deposit', {
@@ -134,7 +150,7 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(approve.data.transaction.status, 'APPROVED');
 
     const me = await apiJson('/api/auth/me', { token: playerToken });
-    assert.equal(me.data.user.deposit_balance, 550);
+    assert.equal(me.data.user.deposit_balance, 500);
   });
 
   it('schedules and reschedules rooms with unlimited hours, minutes, and seconds', async () => {
@@ -210,7 +226,12 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(buy.data.tickets.length, 1);
     const ticket = buy.data.tickets[0];
     assert.equal(isValidTambolaGrid(ticket.grid), true);
-    assert.equal(buy.data.balances.deposit_balance, 500);
+    assert.equal(buy.data.balances.deposit_balance, 450);
+
+    // Referrer earns 5% of ticket purchase (5% of ₹50 = ₹2.50); buyer earns nothing
+    let referrerMe = await apiJson('/api/auth/me', { token: referrerToken });
+    assert.equal(referrerMe.status, 200);
+    assert.equal(referrerMe.data.user.deposit_balance, Number((demoUserDepositBefore + 2.5).toFixed(2)));
 
     // Reach 50% minimum (5 of 10 tickets) and start draw
     const buyMore = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
@@ -219,6 +240,17 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
       body: { quantity: 4 },
     });
     assert.equal(buyMore.status, 201);
+    assert.equal(buyMore.data.balances.deposit_balance, 250);
+
+    // Total 5% commission across 5 tickets of ₹50 (₹250 total) = ₹12.50 to referrer
+    referrerMe = await apiJson('/api/auth/me', { token: referrerToken });
+    assert.equal(referrerMe.status, 200);
+    assert.equal(referrerMe.data.user.deposit_balance, Number((demoUserDepositBefore + 12.5).toFixed(2)));
+    const referredEntry = referrerMe.data.referrals.find((r) => r.id === createdUserId);
+    assert.ok(referredEntry);
+    assert.equal(referredEntry.tickets_bought, 5);
+    assert.equal(referredEntry.commission_earned, 12.5);
+    assert.ok(referrerMe.data.stats.total_referral_commission >= 12.5);
     const startRes = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
       method: 'POST',
       token: adminToken,

@@ -12,7 +12,8 @@ export default function ReferView({ user, currency, addToast }) {
       .catch((err) => addToast(err.message, 'error'));
   }, [addToast]);
 
-  const bonusEach = data?.stats?.referral_bonus_each || 50;
+  const commissionPct = data?.stats?.referral_commission_pct ?? 5;
+  const totalCommission = Number(data?.stats?.total_referral_commission ?? 0);
   const referrals = data?.referrals || [];
 
   function handleCopyCode() {
@@ -25,15 +26,15 @@ export default function ReferView({ user, currency, addToast }) {
       <div className="glass-card rounded-3xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase">
-              REFER &amp; EARN · UPCOMING REWARD
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+              REFER &amp; EARN · {commissionPct}% LIVE COMMISSION
             </span>
             <h1 className="font-display font-black text-2xl text-slate-900 mt-2">
-              Earn a 5% lifetime commission
+              Earn {commissionPct}% on every ticket they buy
             </h1>
             <p className="text-xs text-slate-600 mt-1">
-              Once this offer starts, you’ll earn 5% on every ticket your referrals buy, from their first ticket
-              to every future purchase. We’ll credit the commission to your deposit balance.
+              Share your code with friends. Only you earn a {commissionPct}% commission credited straight to your
+              deposit balance whenever your referred players purchase contest tickets.
             </p>
           </div>
         </div>
@@ -69,10 +70,10 @@ export default function ReferView({ user, currency, addToast }) {
             </div>
             <div className="p-4 rounded-2xl bg-white border border-slate-200">
               <div className="text-[10px] font-extrabold text-slate-500 uppercase">
-                Signup bonuses earned
+                {commissionPct}% Ticket Commission Earned
               </div>
               <div className="font-display font-black text-2xl text-emerald-700 mt-1">
-                {formatMoney(referrals.length * bonusEach, currency)}
+                {formatMoney(totalCommission, currency)}
               </div>
             </div>
           </div>
@@ -89,9 +90,14 @@ export default function ReferView({ user, currency, addToast }) {
                   key={r.id}
                   className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs"
                 >
-                  <span className="font-bold text-slate-800">{r.full_name}</span>
+                  <div>
+                    <div className="font-bold text-slate-800">{r.full_name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {r.tickets_bought ?? 0} ticket{(r.tickets_bought ?? 0) === 1 ? '' : 's'} bought
+                    </div>
+                  </div>
                   <span className="font-extrabold text-emerald-700">
-                    +{formatMoney(bonusEach, currency)}
+                    +{formatMoney(r.commission_earned ?? 0, currency)}
                   </span>
                 </div>
               ))
