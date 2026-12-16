@@ -181,7 +181,8 @@ function listRooms(int $userId = 0, bool $admin = false): array
 
 function buyTickets(int $id, int $userId, array $body): array
 {
-    $quantity = integer($body['quantity'] ?? 1, 1, 6);
+    $quantity = integer($body['quantity'] ?? 1, 1, 100);
+    if ($quantity !== 1) fail(400, 'Only 1 ticket per player is allowed in a contest room.');
     $request = inputText($body, 'request_id', '', 36) ?: null;
     if ($request !== null && !preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/Di', $request)) fail(400, 'Invalid purchase request.');
     return atomic(function () use ($id, $userId, $quantity, $request): array {
@@ -198,7 +199,7 @@ function buyTickets(int $id, int $userId, array $body): array
         $sold = (int) $room['tickets_sold'] + $quantity;
         if ($sold > (int) $room['max_tickets']) fail(409, 'There are fewer tickets available than requested.');
         $owned = (int) row('SELECT COUNT(*) AS count FROM tickets WHERE user_id = ? AND room_id = ?', [$userId, $id])['count'];
-        if ($owned + $quantity > 12) fail(400, 'Maximum 12 tickets per player allowed in a single room.');
+        if ($owned + $quantity > 1) fail(409, 'You have already purchased your 1 allowed ticket for this contest room.');
         $price = paise($room['ticket_price']);
         $cost = $price * $quantity;
         $deposit = min(paise($user['deposit_balance']), $cost);
