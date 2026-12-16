@@ -8,6 +8,7 @@ import { calculateReferralCommissionPaise, calculateRoomFinance, roomFinanceSumm
 
 const router = express.Router();
 const isId = (id) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
+const MAX_TICKETS_PER_USER_PER_ROOM = 1;
 
 function formatRoomSummary(row) {
   return {
@@ -188,16 +189,16 @@ router.get('/:id/stream', requirePlayerAuth, async (req, res) => {
 
 /**
  * POST /api/rooms/:id/buy
- * Atomically purchase 1..6 Tambola tickets using player wallet balances.
+ * Atomically purchase 1 Tambola ticket per player in a room using wallet balances.
  */
 router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
   try {
     const roomId = Number(req.params.id);
-    const quantity = Number(req.body?.quantity ?? 1);
+    const quantity = req.body?.quantity === undefined ? 1 : Number(req.body.quantity);
     const requestId = req.body?.request_id ?? null;
     if (!isId(roomId)) return res.status(400).json({ error: 'Invalid room ID.' });
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
-      return res.status(400).json({ error: 'Quantity must be between 1 and 6 tickets.' });
+    if (!Number.isInteger(quantity) || quantity !== MAX_TICKETS_PER_USER_PER_ROOM) {
+      return res.status(400).json({ error: 'Only 1 ticket per player is allowed in a contest room.' });
     }
     if (requestId !== null && (typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))) {
       return res.status(400).json({ error: 'Invalid purchase request ID.' });
@@ -244,9 +245,9 @@ router.post('/:id/buy', requirePlayerAuth, async (req, res) => {
         'SELECT COUNT(*)::int AS cnt FROM tickets WHERE room_id = $1 AND user_id = $2',
         [roomId, req.user.id]
       );
-      if (existingCountRes.rows[0].cnt + quantity > 12) {
-        const err = new Error('Maximum 12 tickets per player allowed in a single room.');
-        err.status = 400;
+      if (existingCountRes.rows[0].cnt + quantity > MAX_TICKETS_PER_USER_PER_ROOM) {
+        const err = new Error('You have already purchased your 1 allowed ticket for this contest room.');
+        err.status = 409;
         throw err;
       }
 

@@ -19,6 +19,7 @@ let baseUrl;
 let createdUserId;
 let createdUserReferralCode;
 let createdRoomId;
+let secondRoomId;
 let playerToken;
 let referrerToken;
 let adminToken;
@@ -44,6 +45,9 @@ before(async () => {
 after(async () => {
   if (createdRoomId) {
     await pool.query('DELETE FROM contest_rooms WHERE id = $1', [createdRoomId]);
+  }
+  if (secondRoomId) {
+    await pool.query('DELETE FROM contest_rooms WHERE id = $1', [secondRoomId]);
   }
   if (createdUserReferralCode) {
     await pool.query("DELETE FROM wallet_transactions WHERE reference_code = $1 AND txn_type = 'REFERRAL_BONUS'", [
@@ -224,6 +228,14 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(createRoom.status, 201);
     createdRoomId = createRoom.data.room.id;
 
+    // Buying more than 1 ticket in one request must fail
+    const bulkBuy = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
+      method: 'POST',
+      token: playerToken,
+      body: { quantity: 2 },
+    });
+    assert.equal(bulkBuy.status, 400);
+
     // Buy 1 ticket (cost ₹50)
     const buy = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
       method: 'POST',
@@ -236,29 +248,51 @@ describe('Full-Stack Express + PostgreSQL Integration Flow', () => {
     assert.equal(isValidTambolaGrid(ticket.grid), true);
     assert.equal(buy.data.balances.deposit_balance, 450);
 
+    // Buying a second ticket in the same room must fail
+    const repeatBuy = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
+      method: 'POST',
+      token: playerToken,
+      body: { quantity: 1 },
+    });
+    assert.equal(repeatBuy.status, 409);
+
     // Referrer earns 5% of ticket purchase (5% of ₹50 = ₹2.50); buyer earns nothing
     let referrerMe = await apiJson('/api/auth/me', { token: referrerToken });
     assert.equal(referrerMe.status, 200);
     assert.equal(referrerMe.data.user.deposit_balance, Number((demoUserDepositBefore + 2.5).toFixed(2)));
 
-    // Reach 50% minimum (5 of 10 tickets) and start draw
-    const buyMore = await apiJson(`/api/rooms/${createdRoomId}/buy`, {
+    // Player can still buy 1 ticket in a different room (cost ₹100)
+    const createSecondRoom = await apiJson('/api/admin/rooms', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        title: 'E2E Second Arena',
+        tier: 'SILVER',
+        max_tickets: 10,
+        starts_in_seconds: 300,
+        auto_draw: false,
+      },
+    });
+    assert.equal(createSecondRoom.status, 201);
+    secondRoomId = createSecondRoom.data.room.id;
+
+    const buySecondRoom = await apiJson(`/api/rooms/${secondRoomId}/buy`, {
       method: 'POST',
       token: playerToken,
-      body: { quantity: 4 },
+      body: { quantity: 1 },
     });
-    assert.equal(buyMore.status, 201);
-    assert.equal(buyMore.data.balances.deposit_balance, 250);
+    assert.equal(buySecondRoom.status, 201);
+    assert.equal(buySecondRoom.data.balances.deposit_balance, 350);
 
-    // Total 5% commission across 5 tickets of ₹50 (₹250 total) = ₹12.50 to referrer
+    // Total 5% commission across 2 tickets (₹50 + ₹100 = ₹150 total) = ₹7.50 to referrer
     referrerMe = await apiJson('/api/auth/me', { token: referrerToken });
     assert.equal(referrerMe.status, 200);
-    assert.equal(referrerMe.data.user.deposit_balance, Number((demoUserDepositBefore + 12.5).toFixed(2)));
+    assert.equal(referrerMe.data.user.deposit_balance, Number((demoUserDepositBefore + 7.5).toFixed(2)));
     const referredEntry = referrerMe.data.referrals.find((r) => r.id === createdUserId);
     assert.ok(referredEntry);
-    assert.equal(referredEntry.tickets_bought, 5);
-    assert.equal(referredEntry.commission_earned, 12.5);
-    assert.ok(referrerMe.data.stats.total_referral_commission >= 12.5);
+    assert.equal(referredEntry.tickets_bought, 2);
+    assert.equal(referredEntry.commission_earned, 7.5);
+    assert.ok(referrerMe.data.stats.total_referral_commission >= 7.5);
     const startRes = await apiJson(`/api/admin/rooms/${createdRoomId}/action`, {
       method: 'POST',
       token: adminToken,

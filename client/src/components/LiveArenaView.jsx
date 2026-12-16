@@ -19,7 +19,6 @@ export default function LiveArenaView({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [claimingKey, setClaimingKey] = useState(null);
-  const [buyingQty, setBuyingQty] = useState(1);
   const [buying, setBuying] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const latestLoad = useRef(0);
@@ -175,10 +174,10 @@ export default function LiveArenaView({
   async function handleBuyMore() {
     setBuying(true);
     try {
-      const res = await api.rooms.buy(room.id, buyingQty);
+      const res = await api.rooms.buy(room.id, 1);
       onUpdateBalances(res.balances);
       await loadRoomState();
-      addToast(`Added ${res.tickets.length} ticket(s) to this arena!`, 'success');
+      addToast('Purchased your ticket for this arena!', 'success');
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -370,7 +369,7 @@ export default function LiveArenaView({
           >
             <div>
               <div className="text-xs font-extrabold text-emerald-900">
-                Your Tickets in Arena: {tickets.length}
+                Your Tickets in Arena: {tickets.length} / 1
               </div>
               <div className="text-[11px] text-emerald-700">
                 {autoDaub
@@ -384,29 +383,23 @@ export default function LiveArenaView({
               )}
             </div>
 
-            {salesOpen && room.tickets_sold < room.max_tickets && tickets.length < 12 && (
-              <div className="flex items-center gap-1.5">
-                <select
-                  aria-label="Buy more tickets quantity"
-                  value={buyingQty}
-                  onChange={(e) => setBuyingQty(Number(e.target.value))}
-                  className="px-2 py-1.5 rounded-xl bg-white border border-emerald-300 text-xs font-extrabold"
-                >
-                  {[1, 2, 3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      +{n}
-                    </option>
-                  ))}
-                </select>
+            {tickets.length >= 1 ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-extrabold">
+                <i className="fa-solid fa-circle-check text-emerald-700" aria-hidden="true" />
+                1 Ticket Limit Reached
+              </span>
+            ) : (
+              salesOpen &&
+              room.tickets_sold < room.max_tickets && (
                 <button
                   type="button"
                   disabled={buying}
                   onClick={handleBuyMore}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
                 >
-                  {buying ? 'Buying...' : `Buy (${formatPrizeMoney(room.ticket_price * buyingQty, currency)})`}
+                  {buying ? 'Buying...' : `Buy 1 Ticket (${formatPrizeMoney(room.ticket_price, currency)})`}
                 </button>
-              </div>
+              )
             )}
           </div>
 

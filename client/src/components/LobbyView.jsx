@@ -34,7 +34,6 @@ export default function LobbyView({
 }) {
   const [filterStatus, setFilterStatus] = useState('UPCOMING');
   const [filterPrice, setFilterPrice] = useState(null);
-  const [buyQtyByRoom, setBuyQtyByRoom] = useState({});
   const [buyingRoomId, setBuyingRoomId] = useState(null);
   const [nowMs, setNowMs] = useState(Date.now());
 
@@ -62,12 +61,11 @@ export default function LobbyView({
   ));
 
   async function handleBuyTickets(room) {
-    const qty = buyQtyByRoom[room.id] || 1;
     setBuyingRoomId(room.id);
     try {
-      const res = await api.rooms.buy(room.id, qty);
+      const res = await api.rooms.buy(room.id, 1);
       onUpdateBalances(res.balances);
-      addToast(`Purchased ${qty} ticket(s) for ${room.title}!`, 'success');
+      addToast(`Purchased your ticket for ${room.title}!`, 'success');
       await onRefreshRooms();
       onEnterRoom(room.id);
     } catch (err) {
@@ -148,8 +146,7 @@ export default function LobbyView({
       <div id="contest-rooms-grid" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredRooms.map((room) => {
           const fillPct = Math.min(100, (room.tickets_sold / room.max_tickets) * 100);
-          const qty = buyQtyByRoom[room.id] || 1;
-          const totalCost = room.ticket_price * qty;
+          const totalCost = room.ticket_price;
 
           return (
             <div
@@ -251,35 +248,19 @@ export default function LobbyView({
                 </div>
               </div>
 
-              {/* Actions */}
-              <div className="pt-2 border-t border-emerald-100 space-y-2">
-                {room.my_tickets_count > 0 && (
-                  <div className="text-[11px] font-extrabold text-emerald-700 flex items-center gap-1.5">
-                    <i className="fa-solid fa-ticket" />
-                    <span>{room.status === 'CANCELLED' && room.refunded_amount > 0
-                      ? `Refunded ${room.my_tickets_count} ticket(s) to your wallet`
-                      : `You hold ${room.my_tickets_count} ticket(s) in this room`}</span>
-                  </div>
-                )}
+                {/* Actions */}
+                <div className="pt-2 border-t border-emerald-100 space-y-2">
+                  {room.my_tickets_count > 0 && (
+                    <div className="text-[11px] font-extrabold text-emerald-700 flex items-center gap-1.5">
+                      <i className="fa-solid fa-ticket" />
+                      <span>{room.status === 'CANCELLED' && room.refunded_amount > 0
+                        ? `Refunded ${room.my_tickets_count} ticket(s) to your wallet`
+                        : 'You already hold your 1 ticket in this room'}</span>
+                    </div>
+                  )}
 
-                <div className="flex items-center gap-2">
-                  {room.sales_open && (!room.dynamic_prizes || new Date(room.starts_at).getTime() > nowMs) && (
-                    <>
-                      <select
-                        aria-label="Ticket Quantity"
-                        value={qty}
-                        onChange={(e) =>
-                          setBuyQtyByRoom((prev) => ({ ...prev, [room.id]: Number(e.target.value) }))
-                        }
-                        className="px-2.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800"
-                      >
-                        {[1, 2, 3, 4, 5, 6].map((n) => (
-                          <option key={n} value={n}>
-                            {n} {n === 1 ? 'Ticket' : 'Tickets'}
-                          </option>
-                        ))}
-                      </select>
-
+                  <div className="flex items-center gap-2">
+                    {room.my_tickets_count === 0 && room.sales_open && (!room.dynamic_prizes || new Date(room.starts_at).getTime() > nowMs) && (
                       <button
                         type="button"
                         disabled={buyingRoomId === room.id || room.tickets_sold >= room.max_tickets}
@@ -288,20 +269,19 @@ export default function LobbyView({
                       >
                         {buyingRoomId === room.id
                           ? 'Buying...'
-                          : `Buy (${formatPrizeMoney(totalCost, currency)})`}
+                          : `Buy 1 Ticket (${formatPrizeMoney(totalCost, currency)})`}
                       </button>
-                    </>
-                  )}
+                    )}
 
-                  <button
-                    type="button"
-                    onClick={() => onEnterRoom(room.id)}
-                    className="py-2.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-display font-extrabold text-xs shadow transition"
-                  >
-                    {room.status === 'LIVE' ? 'Watch / Play' : 'Open Room'}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onEnterRoom(room.id)}
+                      className={`${room.my_tickets_count > 0 ? 'flex-1 ' : ''}py-2.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-display font-extrabold text-xs shadow transition`}
+                    >
+                      {room.status === 'LIVE' ? 'Watch / Play' : 'Open Room'}
+                    </button>
+                  </div>
                 </div>
-              </div>
             </div>
           );
         })}
